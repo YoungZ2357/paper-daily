@@ -1,0 +1,4 @@
+# 邮件收件名单。S0 不用（仅打印 stdout）；S1 起生效。
+# 先填本人邮箱用于自测。
+recipients:
+  - zhang.q4@northeastern.edu
