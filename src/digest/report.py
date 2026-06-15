@@ -1,23 +1,42 @@
 """Assemble PaperSummary list into markdown + plaintext digest.
 
-S0 keeps it simple: a flat list. S1 groups by direction/category.
+Markdown groups papers by primary arXiv category; plaintext stays a flat,
+IM-friendly list. (Direction-weighted grouping is an S4 concern.)
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 from .schemas import PaperSummary
+
+_NO_CATEGORY = "其他"
+
+
+def _primary_category(s: PaperSummary) -> str:
+    return s.categories[0] if s.categories else _NO_CATEGORY
+
+
+def _group_by_category(
+    summaries: list[PaperSummary],
+) -> "OrderedDict[str, list[PaperSummary]]":
+    """Group by primary category, preserving first-appearance order."""
+    groups: OrderedDict[str, list[PaperSummary]] = OrderedDict()
+    for s in summaries:
+        groups.setdefault(_primary_category(s), []).append(s)
+    return groups
 
 
 def build_markdown(summaries: list[PaperSummary], run_date: str) -> str:
     lines = [f"# 论文日报 · {run_date}", "", f"今日相关论文 {len(summaries)} 篇。", ""]
-    for i, s in enumerate(summaries, 1):
-        cats = ", ".join(s.categories) if s.categories else "—"
-        lines.append(f"## {i}. {s.title}")
+    for category, items in _group_by_category(summaries).items():
+        lines.append(f"## {category}（{len(items)} 篇）")
         lines.append("")
-        lines.append(f"- **核心贡献**：{s.core_contribution}")
-        lines.append(f"- **分类**：{cats}")
-        lines.append(f"- **链接**：{s.link}")
-        lines.append("")
+        for s in items:
+            lines.append(f"### [{s.title}]({s.link})")
+            lines.append("")
+            lines.append(s.core_contribution)
+            lines.append("")
     return "\n".join(lines)
 
 

@@ -2,7 +2,7 @@
 
 每日 arXiv 论文日报 Agent —— 抓取当日新文，筛出 agent / RL / harness 方向，LLM 抽取核心贡献，汇编为日报并投递。
 
-详细设计见 `local/prd.md`，分阶段任务见 `tasks/`。当前进度：**S0 端到端最小切片**。
+详细设计见 `local/prd.md`，分阶段任务见 `tasks/`。当前进度：**S1 投递接通**（SMTP 邮件 + 微信 ClawBot ilink）。
 
 ## 环境
 
@@ -29,14 +29,19 @@ copy .env.example .env
 # 至少填入 DEEPSEEK_API_KEY
 ```
 
-## 运行（S0）
+投递渠道按配置自动启用，缺省则跳过该渠道：
+
+- **邮件**：填 `SMTP_HOST` / `SMTP_FROM`（及 `SMTP_USER`/`SMTP_PASSWORD`），收件人见 `config/recipients.yaml`。端口 465 走隐式 TLS，其余（如 587）走 STARTTLS。
+- **微信 ilink**：填 `CLAWBOT_API_URL` + `CLAWBOT_TO_USER_ID`（推送目标的微信 user id，可从冒烟测试收到的消息 `from_user_id` 取得）。正文发纯文本精简版，并附带完整 markdown 报告文件。
+
+## 运行
 
 ```powershell
 .venv\Scripts\python.exe main.py            # 用本地日期
 .venv\Scripts\python.exe main.py 2026-06-15 # 指定 arXiv 公告日
 ```
 
-S0 行为：拉取单分类当日 RSS → 关键词过滤 + top-N 截断 → DeepSeek 逐篇抽取中文核心贡献 → 打印 markdown 日报到 stdout（暂不投递、不去重、不落地）。
+行为：拉取单分类当日 RSS → 关键词过滤 + top-N 截断 → DeepSeek 逐篇抽取中文核心贡献 → 汇编 markdown（按分类分组）+ 纯文本 → 投递到邮件与微信（单渠道失败不阻塞另一渠道）。暂未去重 / 落地（S2）。
 
 ## 测试
 
@@ -46,13 +51,15 @@ S0 行为：拉取单分类当日 RSS → 关键词过滤 + top-N 截断 → Dee
 
 - `tests/test_filters.py` —— 关键词过滤纯函数（命中/词边界/大小写/top-N）
 - `tests/test_sources.py` —— feed 解析（本地样例 XML，不打网络）
+- `tests/test_notifiers.py` —— SMTP / ilink 投递（mock smtplib 与 clawbot，不打网络）
+- `tests/test_deliver.py` —— deliver 节点的渠道隔离与状态记录
 
 ## 路线图
 
 | 阶段 | 状态 | 内容 |
 | --- | --- | --- |
-| S0 | ✅ 已搭建 | 端到端最小切片，打印 stdout |
-| S1 | 待做 | 接 SMTP + ClawBot ilink 投递 |
+| S0 | ✅ 已完成 | 端到端最小切片，打印 stdout |
+| S1 | ✅ 已完成 | 接 SMTP + ClawBot ilink 投递（渠道隔离） |
 | S2 | 待做 | 多分类 + 去重 + JSONL 落地 |
 | S3 | 待做 | VPS cron 部署、时区校准 |
 | S4 | 待做 | 过滤调优、并行抽取等优化 |

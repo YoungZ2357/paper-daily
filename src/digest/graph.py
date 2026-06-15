@@ -11,7 +11,7 @@ import time
 
 from langgraph.graph import END, START, StateGraph
 
-from config.settings import Settings, build_llm
+from config.settings import Settings, build_llm, build_notifiers
 
 from . import nodes
 from .sources import RssDailySource
@@ -21,18 +21,21 @@ from .state import DigestState
 def build_graph(settings: Settings):
     source = RssDailySource(user_agent=settings.user_agent)
     llm = build_llm(settings)
+    notifiers = build_notifiers(settings)
 
     g = StateGraph(DigestState)
     g.add_node("fetch_papers", nodes.make_fetch_node(source, settings))
     g.add_node("filter_papers", nodes.make_filter_node(settings))
     g.add_node("summarize_papers", nodes.make_summarize_node(llm))
     g.add_node("assemble_report", nodes.make_assemble_node())
+    g.add_node("deliver", nodes.make_deliver_node(notifiers))
 
     g.add_edge(START, "fetch_papers")
     g.add_edge("fetch_papers", "filter_papers")
     g.add_edge("filter_papers", "summarize_papers")
     g.add_edge("summarize_papers", "assemble_report")
-    g.add_edge("assemble_report", END)
+    g.add_edge("assemble_report", "deliver")
+    g.add_edge("deliver", END)
 
     return g.compile()
 
