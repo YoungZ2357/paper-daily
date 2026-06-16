@@ -1,5 +1,7 @@
 """Unit tests for the pure keyword filter (no network / no LLM)."""
 
+import pytest
+
 from digest.filters import filter_papers, score_paper, _build_patterns
 from digest.schemas import Paper
 
@@ -80,3 +82,103 @@ def test_top_n_tie_keeps_feed_order():
     ]
     kept = filter_papers(papers, KEYWORDS, top_n=5)
     assert [p.arxiv_id for p in kept] == ["first", "second"]
+
+
+# --- S4.1: weighted scoring + min_score threshold -------------------------
+#
+# Mirrors the production seed (config/keywords.yaml): the noisy "harness"
+# group is down-weighted to 0.5, so a lone generic hit (0.5) falls below the
+# 1.0 threshold; high-precision multi-word terms are pinned back to 1.0.
+
+WEIGHTED_KEYWORDS = {
+    "agent": ["agent", "multi-agent", "tool use"],
+    "rl": ["reinforcement learning", "PPO"],
+    "harness": ["harness", "scaffolding", "evaluation harness", "tool harness"],
+}
+GROUP_WEIGHTS = {"agent": 1.0, "rl": 1.0, "harness": 0.5}
+KEYWORD_WEIGHTS = {"evaluation harness": 1.0, "tool harness": 1.0}
+
+
+def _weighted_filter(papers, **kw):
+    return filter_papers(
+        papers,
+        WEIGHTED_KEYWORDS,
+        group_weights=GROUP_WEIGHTS,
+        keyword_weights=KEYWORD_WEIGHTS,
+        min_score=1.0,
+        **kw,
+    )
+
+
+def test_score_paper_is_weighted_sum():
+    patterns = _build_patterns(WEIGHTED_KEYWORDS)
+    r = score_paper(
+        _paper("1", "an agent harness"),
+        patterns,
+        group_weights=GROUP_WEIGHTS,
+        keyword_weights=KEYWORD_WEIGHTS,
+    )
+    assert r.score == pytest.approx(1.5)  # agent 1.0 + harness 0.5
+    assert set(r.matched) == {"agent", "harness"}
+
+
+def test_harness_only_generic_hit_is_dropped():
+    # Lone generic harness term scores 0.5 < 1.0 -> dropped as noise.
+    papers = [_paper("1", "A new harness for testing software")]
+    assert _weighted_filter(papers) == []
+
+
+def test_harness_precise_term_survives():
+    # "evaluation harness" pinned to 1.0 (also trips generic "harness" 0.5).
+    papers = [_paper("1", "An evaluation harness for language models")]
+    assert [p.arxiv_id for p in _weighted_filter(papers)] == ["1"]
+
+
+def test_harness_plus_agent_survives():
+    papers = [_paper("1", "An agent with a custom harness")]  # 1.0 + 0.5 = 1.5
+    assert [p.arxiv_id for p in _weighted_filter(papers)] == ["1"]
+
+
+def test_two_generic_harness_hits_accumulate_over_threshold():
+    papers = [_paper("1", "harness and scaffolding for evaluation")]  # 0.5 + 0.5
+    assert [p.arxiv_id for p in _weighted_filter(papers)] == ["1"]
+
+
+def test_agent_rl_unaffected_by_weighting():
+    # Full-weight directions behave exactly as before (single hit kept).
+    papers = [
+        _paper("a", "a study of agent behaviour"),
+        _paper("r", "reinforcement learning at scale"),
+    ]
+    kept = {p.arxiv_id for p in _weighted_filter(papers)}
+    assert kept == {"a", "r"}
+
+
+def test_defaults_reproduce_unweighted_behaviour():
+    # No weights + default min_score == old "keep if >= 1 hit".
+    papers = [_paper("1", "harness"), _paper("2", "protein folding")]
+    assert [p.arxiv_id for p in filter_papers(papers, KEYWORDS)] == ["1"]
+
+
+# Regression set: representative labelled papers. Append real false
+# positives / false negatives from post-launch manual review here — this is
+# the "before vs after" baseline S4.1 acceptance calls for.
+REGRESSION_CASES = [
+    # (id, title, abstract, expected_kept, note)
+    ("agent-tp", "LLM agent for code repair", "", True, "agent true positive"),
+    ("rl-tp", "GRPO-free policy optimization", "we apply PPO", True, "rl true positive"),
+    ("harness-precise-tp", "An evaluation harness for agents", "", True, "precise harness term"),
+    ("harness-noise-fp", "A wiring harness fault detector", "", False, "generic 'harness' noise"),
+    ("scaffold-noise-fp", "Scaffolding proteins in cell biology", "", False, "generic 'scaffolding' noise"),
+    ("offtopic", "Quantum error correction thresholds", "", False, "unrelated"),
+]
+
+
+@pytest.mark.parametrize(
+    "pid,title,abstract,expected_kept,note",
+    REGRESSION_CASES,
+    ids=[c[0] for c in REGRESSION_CASES],
+)
+def test_filter_regression_set(pid, title, abstract, expected_kept, note):
+    kept = _weighted_filter([_paper(pid, title, abstract)])
+    assert bool(kept) is expected_kept, note
