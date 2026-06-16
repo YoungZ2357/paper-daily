@@ -188,5 +188,8 @@ data/
 # Per-day deploy logs (deploy/run.sh)
 logs/
 
+# Onboarding input holds friends' emails (PII); commit only the .example
+config/onboarding.yaml
+
 # JetBrains IDE
 .idea/
