@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from enum import Enum
 
 from pydantic import BaseModel, Field
 
@@ -47,3 +48,28 @@ class PaperSummary(BaseModel):
     link: str
     categories: list[str] = Field(default_factory=list)
     core_contribution: str  # 1–3 句中文核心贡献
+
+
+class LengthTier(str, Enum):
+    """日报长度偏好 → top_n（映射写在 config/settings.py，可调）。"""
+
+    brief = "brief"                  # 简：少而精
+    standard = "standard"            # 标：默认
+    comprehensive = "comprehensive"  # 详：多而广
+
+
+class UserProfile(BaseModel):
+    """Per-user 个性化配置（S5）。空/None 字段回退全局模板。
+
+    See tasks/00-overview.md §4.1. This is also the S6 self-service base.
+    """
+
+    user_id: str                          # 稳定主键（slug/uuid）
+    email: str | None = None              # 邮件渠道地址
+    ilink_user_id: str | None = None      # 微信渠道
+    keywords: list[str] = Field(default_factory=list)  # 空 => 回退全局 keywords.yaml
+    categories: list[str] | None = None   # None => 回退全局 categories.yaml
+    length: LengthTier = LengthTier.standard
+    status: str = "active"                # "active" | "unsubscribed"
+    created_date: str
+    updated_date: str

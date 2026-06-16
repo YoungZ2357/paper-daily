@@ -19,6 +19,12 @@ PROJECT_ROOT = CONFIG_DIR.parent
 DEFAULT_USER_AGENT = "paper-daily/0.1 (+https://arxiv.org)"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 DEFAULT_TOP_N = 30
+DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
+DEFAULT_EMPTY_RESULT_STRATEGY = "placeholder"  # "placeholder" | "skip"
+DEFAULT_FILTER_MIN_SCORE = 1.0  # S4.1: weighted-score threshold
+DEFAULT_SUMMARIZE_CONCURRENCY = 8  # S4.2: parallel per-paper LLM extraction
+# S5: 长度档位 → top_n（每个用户按自己的档位收到不同篇数）。
+DEFAULT_LENGTH_TIERS = {"brief": 5, "standard": 15, "comprehensive": 40}
 
 
 def _load_yaml(path: Path) -> dict:
@@ -35,9 +41,17 @@ class Settings:
 
     categories: list[str]
     keyword_groups: dict[str, list[str]]
-    recipients: list[str] = field(default_factory=list)
     top_n: int = DEFAULT_TOP_N
+    # S4.1 weighted filtering
+    group_weights: dict[str, float] = field(default_factory=dict)
+    keyword_weights: dict[str, float] = field(default_factory=dict)
+    filter_min_score: float = DEFAULT_FILTER_MIN_SCORE
+    # S5: per-user length tier -> top_n mapping
+    length_tiers: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_LENGTH_TIERS))
     user_agent: str = DEFAULT_USER_AGENT
+    data_dir: Path = DEFAULT_DATA_DIR
+    empty_result_strategy: str = DEFAULT_EMPTY_RESULT_STRATEGY
+    summarize_concurrency: int = DEFAULT_SUMMARIZE_CONCURRENCY
     deepseek_api_key: str | None = None
     deepseek_model: str = DEFAULT_DEEPSEEK_MODEL
 
@@ -57,11 +71,20 @@ class Settings:
 
     @property
     def email_enabled(self) -> bool:
-        return bool(self.smtp_host and self.smtp_from and self.recipients)
+        # S5: recipients moved per-user; the channel is "enabled" when SMTP is
+        # configured. Whether a given user gets email depends on user.email.
+        return bool(self.smtp_host and self.smtp_from)
 
     @property
     def ilink_enabled(self) -> bool:
-        return bool(self.clawbot_api_url and self.clawbot_to_user_id)
+        # S5: per-user routing uses user.ilink_user_id; the channel is enabled
+        # when the ClawBot endpoint is configured.
+        return bool(self.clawbot_api_url)
+
+    def tier_top_n(self, length) -> int:
+        """Resolve a LengthTier (or its str value) to a top_n cap."""
+        key = getattr(length, "value", length)
+        return self.length_tiers.get(key, self.length_tiers.get("standard", DEFAULT_TOP_N))
 
 
 def load_settings(config_dir: Path = CONFIG_DIR) -> Settings:
@@ -69,20 +92,45 @@ def load_settings(config_dir: Path = CONFIG_DIR) -> Settings:
     load_dotenv(PROJECT_ROOT / ".env")
 
     categories = _load_yaml(config_dir / "categories.yaml").get("categories", [])
-    keyword_groups = _load_yaml(config_dir / "keywords.yaml").get("groups", {})
-    recipients = _load_yaml(config_dir / "recipients.yaml").get("recipients", [])
+    keywords_cfg = _load_yaml(config_dir / "keywords.yaml")
+    keyword_groups = keywords_cfg.get("groups", {})
+    group_weights = keywords_cfg.get("group_weights", {}) or {}
+    keyword_weights = keywords_cfg.get("keyword_weights", {}) or {}
+    # S5: recipients.yaml is retired; recipients are now per-user (data/users.jsonl).
 
     top_n_raw = os.getenv("PAPER_TOP_N")
     top_n = int(top_n_raw) if top_n_raw else DEFAULT_TOP_N
+
+    min_score_raw = os.getenv("PAPER_FILTER_MIN_SCORE")
+    filter_min_score = (
+        float(min_score_raw)
+        if min_score_raw
+        else float(keywords_cfg.get("min_score", DEFAULT_FILTER_MIN_SCORE))
+    )
+
+    concurrency_raw = os.getenv("SUMMARIZE_CONCURRENCY")
+    summarize_concurrency = (
+        int(concurrency_raw) if concurrency_raw else DEFAULT_SUMMARIZE_CONCURRENCY
+    )
+
+    data_dir_raw = os.getenv("PAPER_DATA_DIR")
+    data_dir = Path(data_dir_raw) if data_dir_raw else DEFAULT_DATA_DIR
 
     smtp_port_raw = os.getenv("SMTP_PORT")
 
     return Settings(
         categories=categories,
         keyword_groups=keyword_groups,
-        recipients=recipients,
         top_n=top_n,
+        group_weights=group_weights,
+        keyword_weights=keyword_weights,
+        filter_min_score=filter_min_score,
+        summarize_concurrency=summarize_concurrency,
         user_agent=os.getenv("ARXIV_USER_AGENT", DEFAULT_USER_AGENT),
+        data_dir=data_dir,
+        empty_result_strategy=os.getenv(
+            "EMPTY_RESULT_STRATEGY", DEFAULT_EMPTY_RESULT_STRATEGY
+        ),
         deepseek_api_key=os.getenv("DEEPSEEK_API_KEY"),
         deepseek_model=os.getenv("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL),
         smtp_host=os.getenv("SMTP_HOST"),
@@ -117,17 +165,18 @@ def build_llm(settings: Settings):
     )
 
 
-def build_notifiers(settings: Settings):
-    """Construct the enabled delivery channels as (name, Notifier) pairs.
+def build_user_notifiers(settings: Settings, user):
+    """Construct the enabled delivery channels for ONE user (S5).
 
-    A channel is included only when its required config is present, so a
-    missing email/ilink config simply disables that channel rather than
-    erroring the run.
+    A channel is included only when both the global config is present and the
+    user has the matching address: email needs user.email, ilink needs
+    user.ilink_user_id. Each user gets a single-recipient EmailNotifier
+    (enables S6's per-user unsubscribe footer).
     """
     from digest.notifiers import EmailNotifier, IlinkNotifier
 
     notifiers: list[tuple[str, object]] = []
-    if settings.email_enabled:
+    if settings.email_enabled and user.email:
         notifiers.append((
             "email",
             EmailNotifier(
@@ -136,18 +185,36 @@ def build_notifiers(settings: Settings):
                 user=settings.smtp_user,
                 password=settings.smtp_password,
                 sender=settings.smtp_from,
-                recipients=settings.recipients,
+                recipients=[user.email],
             ),
         ))
-    if settings.ilink_enabled:
+    if settings.ilink_enabled and user.ilink_user_id:
         notifiers.append((
             "ilink",
             IlinkNotifier(
                 base_url=settings.clawbot_api_url,
                 token=settings.clawbot_api_token,
-                to_user_id=settings.clawbot_to_user_id,
+                to_user_id=user.ilink_user_id,
                 context_token=settings.clawbot_context_token,
                 cdn_base_url=settings.clawbot_cdn_base_url,
             ),
         ))
     return notifiers
+
+
+def build_store(settings: Settings, user_id: str):
+    """Construct a per-user JSONL Store under data/users/<user_id>/ (S5)."""
+    from digest.store import Store
+
+    base = settings.data_dir / "users" / user_id
+    return Store(
+        seen_path=base / "seen.jsonl",
+        archive_dir=base / "archive",
+    )
+
+
+def build_user_store(settings: Settings):
+    """Construct the UserStore backing data/users.jsonl (S5)."""
+    from digest.users import UserStore
+
+    return UserStore(settings.data_dir / "users.jsonl")
