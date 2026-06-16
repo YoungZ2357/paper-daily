@@ -1,0 +1,55 @@
+# 关键词集合，三个方向。基于 PRD §3.2 种子列表。
+# 大小写不敏感、按词边界匹配（见 src/digest/filters.py）。
+# harness 方向为非标准术语，召回较脏，后续（S4）重点调参。
+groups:
+  agent:
+    - agent
+    - agentic
+    - multi-agent
+    - multi agent
+    - tool use
+    - tool-use
+    - tool calling
+    - tool-calling
+    - agent framework
+    - llm agent
+
+  rl:
+    - reinforcement learning
+    - RLHF
+    - RLVR
+    - reward model
+    - reward modeling
+    - policy optimization
+    - policy gradient
+    - PPO
+    - GRPO
+    - DPO
+
+  harness:
+    - harness
+    - scaffolding
+    - scaffold
+    - agent loop
+    - context engineering
+    - tool harness
+    - evaluation harness
+    - eval harness
+    - execution framework
+    - inference scaffolding
+
+# S4.1 加权打分（见 src/digest/filters.py）。缺省权重 1.0、min_score 1.0
+# 等价于旧"命中数 >= 1 即留"。以下为初始种子，需用上线人工抽查样例持续调参。
+# 解析顺序：keyword_weights[kw] > group_weights[group] > 1.0。
+group_weights:
+  agent: 1.0
+  rl: 1.0
+  harness: 0.5            # harness 整组降权：通用词单独命中不足以保留
+
+keyword_weights:          # harness 高精度多词术语豁免回 1.0，单独命中即可保留
+  evaluation harness: 1.0
+  eval harness: 1.0
+  inference scaffolding: 1.0
+  tool harness: 1.0
+
+min_score: 1.0            # 加权分阈值（含），低于则丢弃

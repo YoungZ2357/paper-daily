@@ -179,3 +179,17 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+# Local-only planning docs (PRD, prototypes)
+local/
+
+# Runtime persistence (seen-id set + daily archive)
+data/
+
+# Per-day deploy logs (deploy/run.sh)
+logs/
+
+# Onboarding input holds friends' emails (PII); commit only the .example
+config/onboarding.yaml
+
+# JetBrains IDE
+.idea/
