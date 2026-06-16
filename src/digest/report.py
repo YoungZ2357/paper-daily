@@ -43,6 +43,26 @@ def build_markdown(summaries: list[PaperSummary], run_date: str) -> str:
     return "\n".join(lines)
 
 
+def append_footer(
+    markdown: str, plaintext: str, prefs_url: str, unsub_url: str
+) -> tuple[str, str]:
+    """Append the S6 self-service footer (preference + unsubscribe links).
+
+    Pure string assembly — token signing happens upstream in the dispatch node
+    so this stays presentation-only and easy to test.
+    """
+    md = (
+        f"{markdown}\n\n---\n\n"
+        f"[管理偏好]({prefs_url}) · [退订]({unsub_url})\n"
+    )
+    txt = (
+        f"{plaintext}\n\n—\n"
+        f"管理偏好：{prefs_url}\n"
+        f"退订：{unsub_url}\n"
+    )
+    return md, txt
+
+
 def build_plaintext(summaries: list[PaperSummary], run_date: str) -> str:
     if not summaries:
         return f"论文日报 · {run_date}\n\n{_EMPTY_NOTICE}"

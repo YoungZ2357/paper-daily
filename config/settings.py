@@ -32,6 +32,10 @@ def _load_yaml(path: Path) -> dict:
         return yaml.safe_load(f) or {}
 
 
+def _strip_trailing_slash(url: str | None) -> str | None:
+    return url.rstrip("/") if url else url
+
+
 DEFAULT_CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c"
 
 
@@ -68,6 +72,15 @@ class Settings:
     clawbot_to_user_id: str | None = None
     clawbot_context_token: str | None = None
     clawbot_cdn_base_url: str = DEFAULT_CDN_BASE_URL
+
+    # S6: self-service Web preference center
+    pref_token_secret: str | None = None  # HMAC secret signing per-user tokens
+    public_base_url: str | None = None    # e.g. https://prefs.example.com
+
+    @property
+    def prefs_web_enabled(self) -> bool:
+        # Footer links / token signing only happen when both are configured.
+        return bool(self.pref_token_secret and self.public_base_url)
 
     @property
     def email_enabled(self) -> bool:
@@ -143,6 +156,8 @@ def load_settings(config_dir: Path = CONFIG_DIR) -> Settings:
         clawbot_to_user_id=os.getenv("CLAWBOT_TO_USER_ID"),
         clawbot_context_token=os.getenv("CLAWBOT_CONTEXT_TOKEN"),
         clawbot_cdn_base_url=os.getenv("CLAWBOT_CDN_BASE_URL", DEFAULT_CDN_BASE_URL),
+        pref_token_secret=os.getenv("PREF_TOKEN_SECRET"),
+        public_base_url=_strip_trailing_slash(os.getenv("PUBLIC_BASE_URL")),
     )
 
 

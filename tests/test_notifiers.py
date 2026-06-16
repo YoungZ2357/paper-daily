@@ -68,6 +68,28 @@ def test_email_sends_multipart_with_plain_and_html():
     assert "text/plain" in subtypes and "text/html" in subtypes
 
 
+def test_email_sets_list_unsubscribe_headers():
+    _FakeSMTP.instances = []
+    with patch("digest.notifiers.smtplib.SMTP", _FakeSMTP):
+        _email_notifier().send(
+            subject="s", markdown="x", plaintext="x",
+            list_unsubscribe_url="https://prefs.example.com/unsubscribe?token=abc",
+        )
+    _, _, body = _FakeSMTP.instances[-1].sent
+    parsed = message_from_string(body)
+    assert parsed["List-Unsubscribe"] == "<https://prefs.example.com/unsubscribe?token=abc>"
+    assert parsed["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+
+
+def test_email_omits_list_unsubscribe_when_no_url():
+    _FakeSMTP.instances = []
+    with patch("digest.notifiers.smtplib.SMTP", _FakeSMTP):
+        _email_notifier().send(subject="s", markdown="x", plaintext="x")
+    _, _, body = _FakeSMTP.instances[-1].sent
+    parsed = message_from_string(body)
+    assert parsed["List-Unsubscribe"] is None
+
+
 def test_email_port_465_uses_ssl():
     _FakeSMTP.instances = []
     with patch("digest.notifiers.smtplib.SMTP_SSL", _FakeSMTP):

@@ -27,6 +27,7 @@ class Notifier(ABC):
         markdown: str,
         plaintext: str,
         attachment_path: str | None = None,
+        list_unsubscribe_url: str | None = None,
     ) -> None:
         raise NotImplementedError
 
@@ -61,6 +62,7 @@ class EmailNotifier(Notifier):
         markdown: str,
         plaintext: str,
         attachment_path: str | None = None,
+        list_unsubscribe_url: str | None = None,
     ) -> None:
         if not self._recipients:
             raise ValueError("EmailNotifier: 收件名单为空")
@@ -70,6 +72,10 @@ class EmailNotifier(Notifier):
         msg["Subject"] = subject
         msg["From"] = self._sender
         msg["To"] = ", ".join(self._recipients)
+        if list_unsubscribe_url:
+            # RFC 8058 one-click unsubscribe (lands on POST /unsubscribe).
+            msg["List-Unsubscribe"] = f"<{list_unsubscribe_url}>"
+            msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         msg.attach(MIMEText(plaintext, "plain", "utf-8"))
         msg.attach(MIMEText(html, "html", "utf-8"))
 
@@ -117,6 +123,7 @@ class IlinkNotifier(Notifier):
         markdown: str,
         plaintext: str,
         attachment_path: str | None = None,
+        list_unsubscribe_url: str | None = None,  # ignored: IM channel
     ) -> None:
         asyncio.run(self._send_async(plaintext, attachment_path))
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from config.settings import Settings
 
-from . import report
+from . import report, tokens
 from .filters import filter_papers
 from .schemas import Paper, UserProfile
 from .sources import PaperSource
@@ -165,6 +165,18 @@ def make_dispatch_node(settings: Settings, store_factory, notifier_factory):
 
                 md = report.build_markdown(user_summaries, run_date)
                 txt = report.build_plaintext(user_summaries, run_date)
+
+                # S6: gated self-service footer. Only whitelisted users
+                # (self_service=True) get prefs/unsubscribe links, and only when
+                # the prefs web is configured (secret + public base url).
+                unsub_url: str | None = None
+                if user.self_service and settings.prefs_web_enabled:
+                    token = tokens.sign(uid, settings.pref_token_secret)
+                    base = settings.public_base_url
+                    prefs_url = f"{base}/prefs?token={token}"
+                    unsub_url = f"{base}/unsubscribe?token={token}"
+                    md, txt = report.append_footer(md, txt, prefs_url, unsub_url)
+
                 ud["report_markdown"] = md
                 ud["report_plaintext"] = txt
 
@@ -181,6 +193,7 @@ def make_dispatch_node(settings: Settings, store_factory, notifier_factory):
                             markdown=md,
                             plaintext=txt,
                             attachment_path=attachment_path,
+                            list_unsubscribe_url=unsub_url,
                         )
                         status[name] = "ok"
                         logger.info("dispatch[%s][%s]: ok", uid, name)

@@ -1,0 +1,218 @@
+"""FastAPI self-service preference center (S6).
+
+Routes (token = signed user_id from the email footer):
+  GET  /prefs?token=…        render prefilled form (read-only, never mutates)
+  POST /prefs                 CSRF-checked: save keywords/length, or resubscribe
+  GET  /unsubscribe?token=…   confirmation page (avoids prefetch mis-trigger)
+  POST /unsubscribe           idempotent unsubscribe; also the List-Unsubscribe
+                              one-click landing (no CSRF — see below)
+  GET  /healthz               liveness probe
+
+Identity comes only from the signed token; users never type their email. A
+valid token for a non-whitelisted (self_service=False) user is treated exactly
+like an invalid one (404) so the page neither leaks existence nor lets anyone
+manage a profile that isn't gated in.
+"""
+
+from __future__ import annotations
+
+import time
+
+from pathlib import Path
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
+
+from config.settings import Settings, build_user_store, load_settings
+from digest import tokens
+from digest.preferences import (
+    MAX_KEYWORD_LEN,
+    MAX_KEYWORDS,
+    PreferenceCommand,
+    PreferenceError,
+    PreferenceStore,
+)
+from digest.schemas import LengthTier, UserProfile
+
+from .security import RateLimiter, check_csrf, issue_csrf
+
+_TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+_LENGTH_CHOICES = [
+    ("brief", "简 · 少而精"),
+    ("standard", "标 · 默认"),
+    ("comprehensive", "详 · 多而广"),
+]
+
+
+class _Unauthorized(Exception):
+    """Token invalid / unknown user / not whitelisted — all rendered as 404."""
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    if not settings.pref_token_secret:
+        raise RuntimeError("PREF_TOKEN_SECRET 未配置，无法启动偏好中心")
+    secret = settings.pref_token_secret
+
+    app = FastAPI(title="论文日报 · 偏好中心", docs_url=None, redoc_url=None)
+    templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+    store = PreferenceStore(build_user_store(settings))
+    limiter = RateLimiter(max_hits=30, window_seconds=60.0)
+
+    def _client_key(request: Request) -> str:
+        return request.client.host if request.client else "unknown"
+
+    def _rate_limited(request: Request) -> bool:
+        return not limiter.allow(_client_key(request), time.monotonic())
+
+    def _resolve(token: str) -> tuple[str, UserProfile]:
+        """Return (token, whitelisted user) or raise _Unauthorized."""
+        user_id = tokens.verify(token, secret)
+        if not user_id:
+            raise _Unauthorized
+        try:
+            user = store.get(user_id)
+        except PreferenceError as exc:
+            raise _Unauthorized from exc
+        if not user.self_service:
+            raise _Unauthorized
+        return token, user
+
+    def _error(request: Request, message: str, code: int = 404) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request, "error.html", {"message": message}, status_code=code
+        )
+
+    def _render_prefs(
+        request: Request, token: str, user: UserProfile, *, saved: bool = False
+    ) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request,
+            "prefs.html",
+            {
+                "token": token,
+                "user": user,
+                "saved": saved,
+                "csrf_token": issue_csrf(user.user_id, secret),
+                "keywords_text": "\n".join(user.keywords),
+                "length_choices": _LENGTH_CHOICES,
+                "max_keywords": MAX_KEYWORDS,
+                "max_keyword_len": MAX_KEYWORD_LEN,
+            },
+        )
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/prefs", response_class=HTMLResponse)
+    def get_prefs(request: Request, token: str = "") -> HTMLResponse:
+        try:
+            token, user = _resolve(token)
+        except _Unauthorized:
+            return _error(request, "链接无效或已失效。")
+        return _render_prefs(request, token, user)
+
+    @app.post("/prefs", response_class=HTMLResponse)
+    def post_prefs(
+        request: Request,
+        token: str = Form(""),
+        csrf_token: str = Form(""),
+        action: str = Form("save"),
+        keywords: str = Form(""),
+        length: str = Form(""),
+    ) -> HTMLResponse:
+        if _rate_limited(request):
+            return _error(request, "请求过于频繁，请稍后再试。", code=429)
+        try:
+            token, user = _resolve(token)
+        except _Unauthorized:
+            return _error(request, "链接无效或已失效。")
+        if not check_csrf(csrf_token, user.user_id, secret):
+            return _error(request, "表单已过期，请刷新页面重试。", code=400)
+
+        try:
+            if action == "resubscribe":
+                commands = [
+                    PreferenceCommand(user_id=user.user_id, action="resubscribe")
+                ]
+            else:
+                # Build (and thus validate, e.g. the length enum) BOTH commands
+                # before mutating, so a bad tier can't leave keywords
+                # half-applied across the two upserts.
+                commands = [
+                    PreferenceCommand(
+                        user_id=user.user_id,
+                        action="set_keywords",
+                        keywords=_parse_keywords(keywords),
+                    ),
+                    PreferenceCommand(
+                        user_id=user.user_id, action="set_length", length=length
+                    ),
+                ]
+        except ValidationError:
+            return _error(request, "输入无效，请检查后重试。", code=400)
+
+        try:
+            for cmd in commands:
+                user = store.apply(cmd)
+        except PreferenceError as exc:
+            return _error(request, f"保存失败：{exc}", code=400)
+
+        return _render_prefs(request, token, user, saved=True)
+
+    @app.get("/unsubscribe", response_class=HTMLResponse)
+    def get_unsubscribe(request: Request, token: str = "") -> HTMLResponse:
+        try:
+            token, user = _resolve(token)
+        except _Unauthorized:
+            return _error(request, "链接无效或已失效。")
+        return templates.TemplateResponse(
+            request,
+            "unsubscribe.html",
+            {
+                "token": token,
+                "user": user,
+                "csrf_token": issue_csrf(user.user_id, secret),
+            },
+        )
+
+    @app.post("/unsubscribe", response_class=HTMLResponse)
+    def post_unsubscribe(request: Request, token: str = Form("")) -> HTMLResponse:
+        # No CSRF token required: this is the RFC 8058 List-Unsubscribe-Post
+        # one-click landing (the MUA posts without our form token). It is safe
+        # because the URL carries the unguessable signed identity token and the
+        # action is an idempotent, safe opt-out.
+        if _rate_limited(request):
+            return _error(request, "请求过于频繁，请稍后再试。", code=429)
+        try:
+            token, user = _resolve(token)
+        except _Unauthorized:
+            return _error(request, "链接无效或已失效。")
+        user = store.apply(
+            PreferenceCommand(user_id=user.user_id, action="unsubscribe")
+        )
+        return templates.TemplateResponse(
+            request,
+            "unsubscribe.html",
+            {
+                "token": token,
+                "user": user,
+                "csrf_token": issue_csrf(user.user_id, secret),
+            },
+        )
+
+    return app
+
+
+def _parse_keywords(raw: str) -> list[str]:
+    """Split a textarea blob (newline- or comma-separated) into clean keywords."""
+    parts: list[str] = []
+    for line in raw.replace(",", "\n").splitlines():
+        kw = line.strip()
+        if kw:
+            parts.append(kw)
+    return parts

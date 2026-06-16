@@ -71,5 +71,18 @@ class UserProfile(BaseModel):
     categories: list[str] | None = None   # None => 回退全局 categories.yaml
     length: LengthTier = LengthTier.standard
     status: str = "active"                # "active" | "unsubscribed"
+    self_service: bool = False            # S6 灰度准入闸：True 才放行 Web 偏好中心
     created_date: str
     updated_date: str
+
+
+class PreferenceCommand(BaseModel):
+    """渠道无关的偏好变更指令（see tasks/00-overview.md §4.2）。
+
+    Web 表单、未来的对话式 / CLI 前端都组装它并交给 PreferenceStore.apply。
+    """
+
+    user_id: str
+    action: str  # set_keywords | set_length | unsubscribe | resubscribe
+    keywords: list[str] | None = None
+    length: LengthTier | None = None

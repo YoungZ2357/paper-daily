@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}论文日报 · 偏好中心{% endblock %}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 16px/1.6 -apple-system, "Segoe UI", system-ui, sans-serif;
+           max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.4rem; }
+    label { display: block; margin: 1rem 0 .3rem; font-weight: 600; }
+    textarea, select { width: 100%; padding: .5rem; font: inherit;
+                       box-sizing: border-box; }
+    textarea { min-height: 7rem; }
+    button { margin-top: 1.2rem; padding: .6rem 1.2rem; font: inherit;
+             cursor: pointer; }
+    .hint { color: #888; font-size: .85rem; }
+    .ok { color: #2e7d32; font-weight: 600; }
+    .danger { color: #b71c1c; }
+    form.inline { display: inline; }
+  </style>
+</head>
+<body>
+  <h1>{% block heading %}论文日报 · 偏好中心{% endblock %}</h1>
+  {% block content %}{% endblock %}
+</body>
+</html>

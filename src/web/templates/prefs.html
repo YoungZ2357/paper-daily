@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+  {% if saved %}<p class="ok">✓ 已保存，次日日报生效。</p>{% endif %}
+
+  <p class="hint">订阅状态：
+    {% if user.status == "active" %}已订阅{% else %}<span class="danger">已退订</span>{% endif %}
+  </p>
+
+  {% if user.status == "unsubscribed" %}
+    <form method="post" action="/prefs">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="resubscribe">
+      <button type="submit">重新订阅</button>
+    </form>
+  {% endif %}
+
+  <form method="post" action="/prefs">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label for="keywords">关键词（每行一个；留空则使用全局默认）</label>
+    <textarea id="keywords" name="keywords">{{ keywords_text }}</textarea>
+    <p class="hint">最多 {{ max_keywords }} 条，每条不超过 {{ max_keyword_len }} 字符。</p>
+
+    <label for="length">日报长度</label>
+    <select id="length" name="length">
+      {% for value, text in length_choices %}
+        <option value="{{ value }}" {% if value == user.length.value %}selected{% endif %}>{{ text }}</option>
+      {% endfor %}
+    </select>
+
+    <button type="submit">保存</button>
+  </form>
+
+  <p class="hint" style="margin-top:2rem">
+    <a href="/unsubscribe?token={{ token }}">退订日报</a>
+  </p>
+{% endblock %}
