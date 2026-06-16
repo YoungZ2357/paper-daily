@@ -55,7 +55,7 @@ class RssDailySource(PaperSource):
                 time.sleep(self._min_interval)  # polite crawling between categories
             raw = self._fetch_category(category)
             papers.extend(parse_feed(raw, fallback_date=run_date))
-        return papers
+        return merge_duplicates(papers)
 
     def _fetch_category(self, category: str) -> bytes:
         url = self._endpoint.format(category=category)
@@ -101,6 +101,25 @@ def parse_feed(raw: bytes | str, *, fallback_date: str) -> list[Paper]:
             )
         )
     return papers
+
+
+def merge_duplicates(papers: list[Paper]) -> list[Paper]:
+    """Collapse same-day cross-category duplicates by arxiv_id (pure).
+
+    A paper can appear in several category feeds; we keep the first occurrence
+    and union its categories (preserving first-seen order), so the candidate
+    pool holds one entry per arxiv_id.
+    """
+    merged: dict[str, Paper] = {}
+    for p in papers:
+        existing = merged.get(p.arxiv_id)
+        if existing is None:
+            merged[p.arxiv_id] = p.model_copy(deep=True)
+            continue
+        for cat in p.categories:
+            if cat not in existing.categories:
+                existing.categories.append(cat)
+    return list(merged.values())
 
 
 def _entry_date(entry) -> str | None:

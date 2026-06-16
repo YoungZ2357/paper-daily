@@ -2,8 +2,7 @@
 # 改这里即生效，无需改代码。
 categories:
   - cs.AI    # Artificial Intelligence
-  # 以下为 S2 目标分类（先注释，S0 单分类验证）
-  # - cs.LG  # Machine Learning
-  # - cs.CL  # Computation and Language
-  # - cs.MA  # Multiagent Systems
-  # - cs.SE  # Software Engineering (harness 方向)
+  - cs.LG    # Machine Learning
+  - cs.CL    # Computation and Language
+  - cs.MA    # Multiagent Systems
+  - cs.SE    # Software Engineering (harness 方向)

@@ -182,5 +182,11 @@ cython_debug/
 # Local-only planning docs (PRD, prototypes)
 local/
 
+# Runtime persistence (seen-id set + daily archive)
+data/
+
+# Per-day deploy logs (deploy/run.sh)
+logs/
+
 # JetBrains IDE
 .idea/

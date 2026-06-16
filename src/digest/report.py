@@ -11,6 +11,7 @@ from collections import OrderedDict
 from .schemas import PaperSummary
 
 _NO_CATEGORY = "其他"
+_EMPTY_NOTICE = "今日无相关更新。"
 
 
 def _primary_category(s: PaperSummary) -> str:
@@ -28,6 +29,8 @@ def _group_by_category(
 
 
 def build_markdown(summaries: list[PaperSummary], run_date: str) -> str:
+    if not summaries:
+        return f"# 论文日报 · {run_date}\n\n{_EMPTY_NOTICE}\n"
     lines = [f"# 论文日报 · {run_date}", "", f"今日相关论文 {len(summaries)} 篇。", ""]
     for category, items in _group_by_category(summaries).items():
         lines.append(f"## {category}（{len(items)} 篇）")
@@ -41,6 +44,8 @@ def build_markdown(summaries: list[PaperSummary], run_date: str) -> str:
 
 
 def build_plaintext(summaries: list[PaperSummary], run_date: str) -> str:
+    if not summaries:
+        return f"论文日报 · {run_date}\n\n{_EMPTY_NOTICE}"
     lines = [f"论文日报 · {run_date}（{len(summaries)} 篇）", ""]
     for i, s in enumerate(summaries, 1):
         lines.append(f"{i}. {s.title}")

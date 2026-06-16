@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from digest.sources import parse_feed
+from digest.schemas import Paper
+from digest.sources import merge_duplicates, parse_feed
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_arxiv_rss.xml"
 
@@ -34,3 +35,26 @@ def test_whitespace_collapsed():
     for p in _papers():
         assert "\n" not in p.abstract
         assert "  " not in p.title
+
+
+def _p(arxiv_id, categories):
+    return Paper(
+        arxiv_id=arxiv_id,
+        title="t",
+        abstract="a",
+        link=f"https://arxiv.org/abs/{arxiv_id}",
+        categories=categories,
+        announced_date="2026-06-15",
+    )
+
+
+def test_merge_duplicates_collapses_and_unions_categories():
+    papers = [
+        _p("2606.01234", ["cs.AI"]),
+        _p("2606.05678", ["cs.LG"]),
+        _p("2606.01234", ["cs.CL", "cs.AI"]),  # same id from another category feed
+    ]
+    merged = merge_duplicates(papers)
+    assert [p.arxiv_id for p in merged] == ["2606.01234", "2606.05678"]
+    # first-seen order preserved, new category appended, no duplicate
+    assert merged[0].categories == ["cs.AI", "cs.CL"]
