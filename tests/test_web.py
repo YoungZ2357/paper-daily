@@ -35,7 +35,8 @@ def env(tmp_path):
     ])
     settings = Settings(
         categories=[],
-        keyword_groups={},
+        keyword_groups={"agent": ["agent", "agentic"], "rl": ["RLHF"]},
+        group_weights={"agent": 1.0, "rl": 0.8},
         data_dir=tmp_path,
         pref_token_secret=SECRET,
         public_base_url="https://prefs.example.com",
@@ -59,7 +60,14 @@ def test_whitelisted_token_renders_prefilled(env):
     client, _ = env
     r = client.get(f"/prefs?token={_token('alice')}")
     assert r.status_code == 200
-    assert "agent" in r.text  # current keyword prefilled
+    assert "agent" in r.text  # current group keyword embedded for the JS editor
+
+
+def test_defaults_json_available_for_load_button(env):
+    client, _ = env
+    r = client.get(f"/prefs?token={_token('alice')}")
+    # Global keywords.yaml groups are shipped to the page for "load defaults".
+    assert "agentic" in r.text and "RLHF" in r.text
 
 
 def test_non_whitelisted_user_rejected_even_with_valid_token(env):
@@ -85,7 +93,8 @@ def test_post_prefs_without_csrf_rejected(env):
     client, store = env
     r = client.post("/prefs", data={
         "token": _token("alice"), "csrf_token": "", "length": "brief",
-        "groups": "# rl 0.8\nrl", "min_score": "1",
+        "group_name": ["rl"], "group_weight": ["0.8"], "group_keywords": ["rl"],
+        "min_score": "1",
     })
     assert r.status_code == 400
     assert store.load_all()[0].keyword_groups[0].name == "agent"  # unchanged
@@ -96,7 +105,9 @@ def test_post_prefs_with_csrf_mutates(env):
     r = client.post("/prefs", data={
         "token": _token("alice"),
         "csrf_token": issue_csrf("alice", SECRET),
-        "groups": "# rl 0.8\nRLHF\ndiffusion\n\n# agent\nagent",
+        "group_name": ["rl", "agent"],
+        "group_weight": ["0.8", "1"],
+        "group_keywords": ["RLHF\ndiffusion", "agent"],
         "min_score": "0.5",
         "length": "comprehensive",
     })
@@ -110,12 +121,29 @@ def test_post_prefs_with_csrf_mutates(env):
     assert saved.length == LengthTier.comprehensive
 
 
+def test_post_prefs_empty_card_dropped(env):
+    client, store = env
+    # A trailing blank card (no name, no keywords) must not trip validation.
+    r = client.post("/prefs", data={
+        "token": _token("alice"),
+        "csrf_token": issue_csrf("alice", SECRET),
+        "group_name": ["rl", ""],
+        "group_weight": ["1", "1"],
+        "group_keywords": ["RLHF", ""],
+        "min_score": "1",
+        "length": "standard",
+    })
+    assert r.status_code == 200
+    saved = {u.user_id: u for u in store.load_all()}["alice"]
+    assert [g.name for g in saved.keyword_groups] == ["rl"]
+
+
 def test_post_prefs_tampered_length_rejected(env):
     client, store = env
     r = client.post("/prefs", data={
         "token": _token("alice"),
         "csrf_token": issue_csrf("alice", SECRET),
-        "groups": "# rl\nrl",
+        "group_name": ["rl"], "group_weight": ["1"], "group_keywords": ["rl"],
         "min_score": "1",
         "length": "enormous",  # not a valid tier
     })
@@ -129,11 +157,14 @@ def test_post_prefs_tampered_length_rejected(env):
 
 def test_post_prefs_too_many_groups_rejected(env):
     client, store = env
-    many = "\n\n".join(f"# g{i}\nk{i}" for i in range(11))  # > MAX_GROUPS (10)
+    n = 11  # > MAX_GROUPS (10)
     r = client.post("/prefs", data={
         "token": _token("alice"),
         "csrf_token": issue_csrf("alice", SECRET),
-        "groups": many, "min_score": "1", "length": "standard",
+        "group_name": [f"g{i}" for i in range(n)],
+        "group_weight": ["1"] * n,
+        "group_keywords": [f"k{i}" for i in range(n)],
+        "min_score": "1", "length": "standard",
     })
     assert r.status_code == 400
     assert store.load_all()[0].keyword_groups[0].name == "agent"  # unchanged

@@ -35,9 +35,8 @@ from digest.preferences import (
     PreferenceError,
     PreferenceStore,
 )
-from digest.schemas import LengthTier, UserProfile
+from digest.schemas import KeywordGroup, LengthTier, UserProfile
 
-from .groups_dsl import format_groups, parse_groups
 from .security import RateLimiter, check_csrf, issue_csrf
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -63,6 +62,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
     store = PreferenceStore(build_user_store(settings))
     limiter = RateLimiter(max_hits=30, window_seconds=60.0)
+
+    # Global keyword.yaml groups, offered as a one-click "load defaults" in the
+    # editor. Per-keyword weights aren't in the per-user model, so we keep only
+    # the group-level weight (group_weights > 1.0).
+    defaults_json = [
+        {
+            "name": name,
+            "weight": settings.group_weights.get(name, 1.0),
+            "keywords": list(kws),
+        }
+        for name, kws in settings.keyword_groups.items()
+    ]
 
     def _client_key(request: Request) -> str:
         return request.client.host if request.client else "unknown"
@@ -99,7 +110,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "user": user,
                 "saved": saved,
                 "csrf_token": issue_csrf(user.user_id, secret),
-                "groups_text": format_groups(user.keyword_groups),
+                "groups_json": [g.model_dump() for g in user.keyword_groups],
+                "defaults_json": defaults_json,
                 "min_score": user.min_score,
                 "length_choices": _LENGTH_CHOICES,
                 "max_groups": MAX_GROUPS,
@@ -126,7 +138,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token: str = Form(""),
         csrf_token: str = Form(""),
         action: str = Form("save"),
-        groups: str = Form(""),
+        group_name: list[str] = Form(default=[]),
+        group_weight: list[str] = Form(default=[]),
+        group_keywords: list[str] = Form(default=[]),
         min_score: str = Form("1"),
         length: str = Form(""),
     ) -> HTMLResponse:
@@ -146,13 +160,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ]
             else:
                 # Build (and thus validate, e.g. the length enum) BOTH commands
-                # before mutating, so a bad tier can't leave groups
+                # before mutating, so a bad input can't leave groups
                 # half-applied across the two upserts.
                 commands = [
                     PreferenceCommand(
                         user_id=user.user_id,
                         action="set_groups",
-                        keyword_groups=parse_groups(groups),
+                        keyword_groups=_parse_group_cards(
+                            group_name, group_weight, group_keywords
+                        ),
                         min_score=_parse_float(min_score),
                     ),
                     PreferenceCommand(
@@ -215,5 +231,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def _parse_float(raw: str) -> float:
-    """Parse the min_score form field; raises ValueError on garbage (-> 400)."""
+    """Parse a numeric form field; raises ValueError on garbage (-> 400)."""
     return float(raw.strip())
+
+
+def _parse_group_cards(
+    names: list[str], weights: list[str], keyword_blobs: list[str]
+) -> list[KeywordGroup]:
+    """Assemble KeywordGroups from the editor's parallel per-card arrays.
+
+    The three lists are positionally aligned (one entry per card). A card that
+    is entirely empty (no name and no keywords) is dropped, so stray blank cards
+    don't trip validation. Keyword blobs are newline-separated.
+    """
+    groups: list[KeywordGroup] = []
+    for name, weight, blob in zip(names, weights, keyword_blobs):
+        keywords = [line.strip() for line in blob.splitlines() if line.strip()]
+        if not name.strip() and not keywords:
+            continue
+        groups.append(
+            KeywordGroup(name=name, keywords=keywords, weight=_parse_float(weight))
+        )
+    return groups

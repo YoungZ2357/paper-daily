@@ -19,14 +19,17 @@
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
-    <label for="groups">关键词组别（留空则使用全局默认）</label>
-    <textarea id="groups" name="groups" spellcheck="false">{{ groups_text }}</textarea>
+    <label>关键词组别（不填任何组则使用全局默认）</label>
     <p class="hint">
-      用 <code>#&nbsp;组名&nbsp;权重</code> 起头开一组（权重可省，默认 1.0），下面每行写一个关键词。例如：<br>
-      <code># 智能体 1.0</code><br><code>agent</code><br><code>multi-agent</code><br>
-      命中关键词按所在组的权重累加，达到下方阈值才入选。<br>
+      每个组别一张卡片：填组名 + 权重，下方文本框每行一个关键词。命中关键词按所在组权重累加，达到阈值才入选。<br>
       最多 {{ max_groups }} 组、单组 ≤ {{ max_keywords_per_group }} 条、合计 ≤ {{ max_total_keywords }} 条。
     </p>
+
+    <div id="groups"></div>
+    <div class="group-actions">
+      <button type="button" id="add-group">＋ 添加组</button>
+      <button type="button" id="load-defaults">载入 keywords.yaml 默认组别</button>
+    </div>
 
     <label for="min_score">入选阈值 min_score</label>
     <input type="number" id="min_score" name="min_score" step="0.1" min="0"
@@ -46,4 +49,49 @@
   <p class="hint" style="margin-top:2rem">
     <a href="/unsubscribe?token={{ token }}">退订日报</a>
   </p>
+
+  <template id="group-card">
+    <div class="group-card">
+      <div class="group-head">
+        <input type="text" name="group_name" placeholder="组名（如：智能体）" class="group-name">
+        <input type="number" name="group_weight" step="0.1" min="0" value="1" class="group-weight"
+               title="组权重">
+        <button type="button" class="remove-group" title="移除该组">✕</button>
+      </div>
+      <textarea name="group_keywords" rows="4" spellcheck="false"
+                placeholder="每行一个关键词，例如：&#10;agent&#10;multi-agent"></textarea>
+    </div>
+  </template>
+
+  <script>
+    const GROUPS = {{ groups_json | tojson }};
+    const DEFAULTS = {{ defaults_json | tojson }};
+    const container = document.getElementById("groups");
+    const tpl = document.getElementById("group-card");
+
+    function addCard(group) {
+      const node = tpl.content.firstElementChild.cloneNode(true);
+      node.querySelector(".group-name").value = group.name || "";
+      node.querySelector(".group-weight").value =
+        group.weight === undefined ? 1 : group.weight;
+      node.querySelector("textarea").value = (group.keywords || []).join("\n");
+      node.querySelector(".remove-group").addEventListener("click", () => node.remove());
+      container.appendChild(node);
+    }
+
+    function currentNames() {
+      return Array.from(container.querySelectorAll(".group-name"))
+        .map(i => i.value.trim());
+    }
+
+    document.getElementById("add-group").addEventListener("click", () => addCard({}));
+    document.getElementById("load-defaults").addEventListener("click", () => {
+      const have = new Set(currentNames());
+      DEFAULTS.forEach(g => { if (!have.has(g.name)) { addCard(g); have.add(g.name); } });
+    });
+
+    // Initial render: existing groups, or one empty card to start from.
+    if (GROUPS.length) GROUPS.forEach(addCard);
+    else addCard({});
+  </script>
 {% endblock %}
