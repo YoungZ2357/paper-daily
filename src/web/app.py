@@ -28,14 +28,16 @@ from pydantic import ValidationError
 from config.settings import Settings, build_user_store, load_settings
 from digest import tokens
 from digest.preferences import (
-    MAX_KEYWORD_LEN,
-    MAX_KEYWORDS,
+    MAX_GROUPS,
+    MAX_KEYWORDS_PER_GROUP,
+    MAX_TOTAL_KEYWORDS,
     PreferenceCommand,
     PreferenceError,
     PreferenceStore,
 )
 from digest.schemas import LengthTier, UserProfile
 
+from .groups_dsl import format_groups, parse_groups
 from .security import RateLimiter, check_csrf, issue_csrf
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -97,10 +99,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "user": user,
                 "saved": saved,
                 "csrf_token": issue_csrf(user.user_id, secret),
-                "keywords_text": "\n".join(user.keywords),
+                "groups_text": format_groups(user.keyword_groups),
+                "min_score": user.min_score,
                 "length_choices": _LENGTH_CHOICES,
-                "max_keywords": MAX_KEYWORDS,
-                "max_keyword_len": MAX_KEYWORD_LEN,
+                "max_groups": MAX_GROUPS,
+                "max_keywords_per_group": MAX_KEYWORDS_PER_GROUP,
+                "max_total_keywords": MAX_TOTAL_KEYWORDS,
             },
         )
 
@@ -122,7 +126,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token: str = Form(""),
         csrf_token: str = Form(""),
         action: str = Form("save"),
-        keywords: str = Form(""),
+        groups: str = Form(""),
+        min_score: str = Form("1"),
         length: str = Form(""),
     ) -> HTMLResponse:
         if _rate_limited(request):
@@ -141,19 +146,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ]
             else:
                 # Build (and thus validate, e.g. the length enum) BOTH commands
-                # before mutating, so a bad tier can't leave keywords
+                # before mutating, so a bad tier can't leave groups
                 # half-applied across the two upserts.
                 commands = [
                     PreferenceCommand(
                         user_id=user.user_id,
-                        action="set_keywords",
-                        keywords=_parse_keywords(keywords),
+                        action="set_groups",
+                        keyword_groups=parse_groups(groups),
+                        min_score=_parse_float(min_score),
                     ),
                     PreferenceCommand(
                         user_id=user.user_id, action="set_length", length=length
                     ),
                 ]
-        except ValidationError:
+        except (ValidationError, ValueError):
             return _error(request, "输入无效，请检查后重试。", code=400)
 
         try:
@@ -208,11 +214,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-def _parse_keywords(raw: str) -> list[str]:
-    """Split a textarea blob (newline- or comma-separated) into clean keywords."""
-    parts: list[str] = []
-    for line in raw.replace(",", "\n").splitlines():
-        kw = line.strip()
-        if kw:
-            parts.append(kw)
-    return parts
+def _parse_float(raw: str) -> float:
+    """Parse the min_score form field; raises ValueError on garbage (-> 400)."""
+    return float(raw.strip())

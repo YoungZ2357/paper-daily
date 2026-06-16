@@ -11,7 +11,7 @@ import pytest
 
 from config.settings import Settings
 from digest.graph import build_graph
-from digest.schemas import LengthTier, Paper, PaperSummary, UserProfile
+from digest.schemas import KeywordGroup, LengthTier, Paper, PaperSummary, UserProfile
 from digest.store import Store
 
 
@@ -74,10 +74,13 @@ def _paper(arxiv_id, title):
 
 
 def _user(user_id, *, keywords=None, length=LengthTier.standard, status="active"):
+    # Wrap the test's flat keyword list into a single weight-1.0 group, which
+    # reproduces the old flat "keep on any hit" semantics (S6.1).
+    groups = [KeywordGroup(name="kw", keywords=list(keywords), weight=1.0)] if keywords else []
     return UserProfile(
         user_id=user_id,
         email=f"{user_id}@example.com",
-        keywords=keywords or [],
+        keyword_groups=groups,
         categories=None,
         length=length,
         status=status,

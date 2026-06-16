@@ -90,6 +90,51 @@ def score_paper(
     return FilterResult(paper=paper, score=score, matched=matched)
 
 
+def build_match_index(
+    papers: list[Paper], keywords: set[str]
+) -> dict[str, set[str]]:
+    """Compile each DISTINCT keyword once, search each paper once.
+
+    Returns ``{arxiv_id: {keywords that hit}}``. This is the de-duplicated core
+    for multi-user scoring (S6.1): when many users share keywords, the regex is
+    compiled and matched a single time, then each user aggregates cheaply via
+    ``score_from_index``.
+    """
+    compiled = {kw: _compile_keyword(kw) for kw in keywords}
+    index: dict[str, set[str]] = {}
+    for p in papers:
+        haystack = f"{p.title}\n{p.abstract}"
+        index[p.arxiv_id] = {kw for kw, pat in compiled.items() if pat.search(haystack)}
+    return index
+
+
+def score_from_index(
+    papers: list[Paper],
+    match_index: dict[str, set[str]],
+    keyword_weights: dict[str, float],
+    *,
+    min_score: float = 1.0,
+    top_n: int | None = None,
+) -> list[Paper]:
+    """Aggregate one user's weighted score from a prebuilt match index.
+
+    ``keyword_weights`` maps each keyword the user cares about to its weight.
+    A paper's score is the sum of weights of its matched keywords that the user
+    cares about; kept when ``>= min_score``, sorted by score desc (stable, so
+    ties keep feed order), truncated to ``top_n``.
+    """
+    scored: list[tuple[float, Paper]] = []
+    for p in papers:
+        hits = match_index.get(p.arxiv_id, frozenset()) & keyword_weights.keys()
+        score = sum(keyword_weights[k] for k in hits)
+        if score >= min_score:
+            scored.append((score, p))
+    scored.sort(key=lambda t: t[0], reverse=True)  # stable: ties keep feed order
+    if top_n is not None:
+        scored = scored[:top_n]
+    return [p for _, p in scored]
+
+
 def filter_papers(
     papers: list[Paper],
     keyword_groups: dict[str, list[str]],

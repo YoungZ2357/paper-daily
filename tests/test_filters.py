@@ -2,7 +2,14 @@
 
 import pytest
 
-from digest.filters import filter_papers, score_paper, _build_patterns
+import digest.filters as filters_mod
+from digest.filters import (
+    build_match_index,
+    filter_papers,
+    score_from_index,
+    score_paper,
+    _build_patterns,
+)
 from digest.schemas import Paper
 
 KEYWORDS = {
@@ -182,3 +189,61 @@ REGRESSION_CASES = [
 def test_filter_regression_set(pid, title, abstract, expected_kept, note):
     kept = _weighted_filter([_paper(pid, title, abstract)])
     assert bool(kept) is expected_kept, note
+
+
+# --- S6.1: de-duplicated match index + per-user index scoring -------------
+
+def test_match_index_records_hits_per_paper():
+    papers = [_paper("a", "an agent paper"), _paper("b", "about PPO")]
+    idx = build_match_index(papers, {"agent", "PPO", "harness"})
+    assert idx["a"] == {"agent"}
+    assert idx["b"] == {"PPO"}
+
+
+def test_match_index_compiles_each_distinct_keyword_once(monkeypatch):
+    calls: list[str] = []
+    real = filters_mod._compile_keyword
+
+    def counting(kw):
+        calls.append(kw)
+        return real(kw)
+
+    monkeypatch.setattr(filters_mod, "_compile_keyword", counting)
+    build_match_index([_paper("a", "agent"), _paper("b", "agent")], {"agent", "PPO"})
+    # Two distinct keywords => two compilations, regardless of paper count.
+    assert sorted(calls) == ["PPO", "agent"]
+
+
+def test_score_from_index_sums_group_weights():
+    papers = [_paper("a", "agent harness")]
+    idx = build_match_index(papers, {"agent", "harness"})
+    kept = score_from_index(
+        papers, idx, {"agent": 1.0, "harness": 0.5}, min_score=1.0
+    )
+    assert [p.arxiv_id for p in kept] == ["a"]  # 1.0 + 0.5 = 1.5 >= 1.0
+
+
+def test_score_from_index_threshold_drops_low():
+    papers = [_paper("a", "harness")]
+    idx = build_match_index(papers, {"harness"})
+    assert score_from_index(papers, idx, {"harness": 0.5}, min_score=1.0) == []
+
+
+def test_score_from_index_top_n_and_tie_order():
+    papers = [
+        _paper("low", "agent"),                 # 1.0
+        _paper("high", "agent reinforcement"),  # 2.0
+        _paper("tie", "agent"),                 # 1.0 (ties with 'low', keeps order)
+    ]
+    idx = build_match_index(papers, {"agent", "reinforcement"})
+    weights = {"agent": 1.0, "reinforcement": 1.0}
+    kept = score_from_index(papers, idx, weights, min_score=1.0, top_n=2)
+    assert [p.arxiv_id for p in kept] == ["high", "low"]
+
+
+def test_score_from_index_ignores_keywords_user_does_not_care_about():
+    papers = [_paper("a", "agent harness")]
+    idx = build_match_index(papers, {"agent", "harness"})
+    # User only weights "harness"; "agent" hit is ignored.
+    kept = score_from_index(papers, idx, {"harness": 0.5}, min_score=1.0)
+    assert kept == []

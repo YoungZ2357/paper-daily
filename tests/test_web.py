@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from config.settings import Settings
 from digest import tokens
-from digest.schemas import LengthTier, UserProfile
+from digest.schemas import KeywordGroup, LengthTier, UserProfile
 from digest.users import UserStore
 from web.app import create_app
 from web.security import issue_csrf
@@ -17,7 +17,7 @@ def _profile(user_id, *, self_service=True, status="active"):
     return UserProfile(
         user_id=user_id,
         email=f"{user_id}@example.com",
-        keywords=["agent"],
+        keyword_groups=[KeywordGroup(name="agent", keywords=["agent"], weight=1.0)],
         length=LengthTier.standard,
         self_service=self_service,
         status=status,
@@ -85,10 +85,10 @@ def test_post_prefs_without_csrf_rejected(env):
     client, store = env
     r = client.post("/prefs", data={
         "token": _token("alice"), "csrf_token": "", "length": "brief",
-        "keywords": "rl",
+        "groups": "# rl 0.8\nrl", "min_score": "1",
     })
     assert r.status_code == 400
-    assert store.load_all()[0].keywords == ["agent"]  # unchanged
+    assert store.load_all()[0].keyword_groups[0].name == "agent"  # unchanged
 
 
 def test_post_prefs_with_csrf_mutates(env):
@@ -96,12 +96,17 @@ def test_post_prefs_with_csrf_mutates(env):
     r = client.post("/prefs", data={
         "token": _token("alice"),
         "csrf_token": issue_csrf("alice", SECRET),
-        "keywords": "rl\ndiffusion",
+        "groups": "# rl 0.8\nRLHF\ndiffusion\n\n# agent\nagent",
+        "min_score": "0.5",
         "length": "comprehensive",
     })
     assert r.status_code == 200
     saved = {u.user_id: u for u in store.load_all()}["alice"]
-    assert saved.keywords == ["rl", "diffusion"]
+    assert [(g.name, g.weight, g.keywords) for g in saved.keyword_groups] == [
+        ("rl", 0.8, ["RLHF", "diffusion"]),
+        ("agent", 1.0, ["agent"]),
+    ]
+    assert saved.min_score == 0.5
     assert saved.length == LengthTier.comprehensive
 
 
@@ -110,13 +115,28 @@ def test_post_prefs_tampered_length_rejected(env):
     r = client.post("/prefs", data={
         "token": _token("alice"),
         "csrf_token": issue_csrf("alice", SECRET),
-        "keywords": "rl",
+        "groups": "# rl\nrl",
+        "min_score": "1",
         "length": "enormous",  # not a valid tier
     })
     assert r.status_code == 400
-    # Nothing persisted (the set_keywords step also rolled into the same submit;
-    # we assert the length stayed at its seeded value).
-    assert {u.user_id: u for u in store.load_all()}["alice"].length == LengthTier.standard
+    # Both commands are built before any mutation, so a bad tier leaves the
+    # seeded group + length untouched (no half-apply).
+    saved = {u.user_id: u for u in store.load_all()}["alice"]
+    assert saved.keyword_groups[0].name == "agent"
+    assert saved.length == LengthTier.standard
+
+
+def test_post_prefs_too_many_groups_rejected(env):
+    client, store = env
+    many = "\n\n".join(f"# g{i}\nk{i}" for i in range(11))  # > MAX_GROUPS (10)
+    r = client.post("/prefs", data={
+        "token": _token("alice"),
+        "csrf_token": issue_csrf("alice", SECRET),
+        "groups": many, "min_score": "1", "length": "standard",
+    })
+    assert r.status_code == 400
+    assert store.load_all()[0].keyword_groups[0].name == "agent"  # unchanged
 
 
 # --------------------------- unsubscribe ---------------------------

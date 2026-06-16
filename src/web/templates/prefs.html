@@ -19,9 +19,19 @@
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
-    <label for="keywords">关键词（每行一个；留空则使用全局默认）</label>
-    <textarea id="keywords" name="keywords">{{ keywords_text }}</textarea>
-    <p class="hint">最多 {{ max_keywords }} 条，每条不超过 {{ max_keyword_len }} 字符。</p>
+    <label for="groups">关键词组别（留空则使用全局默认）</label>
+    <textarea id="groups" name="groups" spellcheck="false">{{ groups_text }}</textarea>
+    <p class="hint">
+      用 <code>#&nbsp;组名&nbsp;权重</code> 起头开一组（权重可省，默认 1.0），下面每行写一个关键词。例如：<br>
+      <code># 智能体 1.0</code><br><code>agent</code><br><code>multi-agent</code><br>
+      命中关键词按所在组的权重累加，达到下方阈值才入选。<br>
+      最多 {{ max_groups }} 组、单组 ≤ {{ max_keywords_per_group }} 条、合计 ≤ {{ max_total_keywords }} 条。
+    </p>
+
+    <label for="min_score">入选阈值 min_score</label>
+    <input type="number" id="min_score" name="min_score" step="0.1" min="0"
+           value="{{ '%g' % min_score }}">
+    <p class="hint">加权得分 ≥ 此值的论文才入选；默认 1.0（任一权重 1.0 的关键词命中即入选）。</p>
 
     <label for="length">日报长度</label>
     <select id="length" name="length">

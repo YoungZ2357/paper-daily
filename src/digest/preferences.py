@@ -11,14 +11,18 @@ from __future__ import annotations
 
 from datetime import date
 
-from .schemas import LengthTier, PreferenceCommand, UserProfile
+from .schemas import KeywordGroup, LengthTier, PreferenceCommand, UserProfile
 from .users import UserStore
 
-# Validation bounds for user-supplied keywords.
-MAX_KEYWORDS = 20
+# Validation bounds for user-supplied keyword groups (S6.1).
+MAX_GROUPS = 10
+MAX_KEYWORDS_PER_GROUP = 20
+MAX_TOTAL_KEYWORDS = 50
 MAX_KEYWORD_LEN = 64
+MAX_GROUP_NAME_LEN = 32
+MIN_WEIGHT, MAX_WEIGHT = 0.0, 10.0
 
-_VALID_ACTIONS = {"set_keywords", "set_length", "unsubscribe", "resubscribe"}
+_VALID_ACTIONS = {"set_groups", "set_length", "unsubscribe", "resubscribe"}
 
 
 class PreferenceError(ValueError):
@@ -52,8 +56,9 @@ class PreferenceStore:
 
         user = self.get(cmd.user_id)
 
-        if cmd.action == "set_keywords":
-            user.keywords = _validate_keywords(cmd.keywords)
+        if cmd.action == "set_groups":
+            user.keyword_groups = _validate_groups(cmd.keyword_groups)
+            user.min_score = _validate_min_score(cmd.min_score)
         elif cmd.action == "set_length":
             user.length = _validate_length(cmd.length)
         elif cmd.action == "unsubscribe":
@@ -66,16 +71,40 @@ class PreferenceStore:
         return user
 
 
-def _validate_keywords(keywords: list[str] | None) -> list[str]:
-    if keywords is None:
-        raise PreferenceError("缺少关键词")
-    cleaned = [k.strip() for k in keywords if k and k.strip()]
-    if len(cleaned) > MAX_KEYWORDS:
-        raise PreferenceError(f"关键词最多 {MAX_KEYWORDS} 条")
-    for k in cleaned:
-        if len(k) > MAX_KEYWORD_LEN:
-            raise PreferenceError(f"单条关键词不得超过 {MAX_KEYWORD_LEN} 字符")
+def _validate_groups(groups: list[KeywordGroup] | None) -> list[KeywordGroup]:
+    if groups is None:
+        raise PreferenceError("缺少关键词组别")
+    if len(groups) > MAX_GROUPS:
+        raise PreferenceError(f"组别最多 {MAX_GROUPS} 个")
+    cleaned: list[KeywordGroup] = []
+    total = 0
+    for g in groups:
+        name = g.name.strip()
+        if not name:
+            raise PreferenceError("组名不能为空")
+        if len(name) > MAX_GROUP_NAME_LEN:
+            raise PreferenceError(f"组名不得超过 {MAX_GROUP_NAME_LEN} 字符")
+        if not (MIN_WEIGHT <= g.weight <= MAX_WEIGHT):
+            raise PreferenceError(f"权重须在 [{MIN_WEIGHT}, {MAX_WEIGHT}] 之间")
+        kws = [k.strip() for k in g.keywords if k and k.strip()]
+        if len(kws) > MAX_KEYWORDS_PER_GROUP:
+            raise PreferenceError(f"单组关键词最多 {MAX_KEYWORDS_PER_GROUP} 条")
+        for k in kws:
+            if len(k) > MAX_KEYWORD_LEN:
+                raise PreferenceError(f"单条关键词不得超过 {MAX_KEYWORD_LEN} 字符")
+        total += len(kws)
+        cleaned.append(KeywordGroup(name=name, keywords=kws, weight=g.weight))
+    if total > MAX_TOTAL_KEYWORDS:
+        raise PreferenceError(f"关键词总数最多 {MAX_TOTAL_KEYWORDS} 条")
     return cleaned
+
+
+def _validate_min_score(min_score: float | None) -> float:
+    if min_score is None:
+        return 1.0
+    if min_score < 0:
+        raise PreferenceError("min_score 不能为负")
+    return min_score
 
 
 def _validate_length(length: LengthTier | str | None) -> LengthTier:

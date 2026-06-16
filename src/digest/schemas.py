@@ -58,6 +58,17 @@ class LengthTier(str, Enum):
     comprehensive = "comprehensive"  # 详：多而广
 
 
+class KeywordGroup(BaseModel):
+    """用户自定义的一组关键词（S6.1）。
+
+    组名只是单纯标记，用于规整整理；权重落到组级（无关键词级权重）。
+    """
+
+    name: str
+    keywords: list[str] = Field(default_factory=list)
+    weight: float = 1.0
+
+
 class UserProfile(BaseModel):
     """Per-user 个性化配置（S5）。空/None 字段回退全局模板。
 
@@ -67,7 +78,10 @@ class UserProfile(BaseModel):
     user_id: str                          # 稳定主键（slug/uuid）
     email: str | None = None              # 邮件渠道地址
     ilink_user_id: str | None = None      # 微信渠道
-    keywords: list[str] = Field(default_factory=list)  # 空 => 回退全局 keywords.yaml
+    # S6.1: 关键词改为用户自定义"组别"（取代旧的扁平 keywords）。
+    # 空 => 回退全局 keywords.yaml 模板。
+    keyword_groups: list[KeywordGroup] = Field(default_factory=list)
+    min_score: float = 1.0                # 每用户加权分阈值
     categories: list[str] | None = None   # None => 回退全局 categories.yaml
     length: LengthTier = LengthTier.standard
     status: str = "active"                # "active" | "unsubscribed"
@@ -83,6 +97,7 @@ class PreferenceCommand(BaseModel):
     """
 
     user_id: str
-    action: str  # set_keywords | set_length | unsubscribe | resubscribe
-    keywords: list[str] | None = None
+    action: str  # set_groups | set_length | unsubscribe | resubscribe
+    keyword_groups: list[KeywordGroup] | None = None
+    min_score: float | None = None
     length: LengthTier | None = None

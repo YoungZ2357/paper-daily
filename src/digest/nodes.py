@@ -20,7 +20,7 @@ from pathlib import Path
 from config.settings import Settings
 
 from . import report, tokens
-from .filters import filter_papers
+from .filters import build_match_index, score_from_index
 from .schemas import Paper, UserProfile
 from .sources import PaperSource
 from .state import DigestState
@@ -63,43 +63,68 @@ def make_fetch_node(source: PaperSource, settings: Settings):
     return fetch_papers
 
 
-def _resolve_filter_args(user: UserProfile, settings: Settings) -> dict:
-    """Per-user keyword config: custom flat keywords => single group (≥1 hit);
-    empty => fall back to the global weighted template."""
-    if user.keywords:
-        return {
-            "keyword_groups": {"user": user.keywords},
-            "group_weights": {},
-            "keyword_weights": {},
-            "min_score": 1.0,
-        }
-    return {
-        "keyword_groups": settings.keyword_groups,
-        "group_weights": settings.group_weights,
-        "keyword_weights": settings.keyword_weights,
-        "min_score": settings.filter_min_score,
-    }
+def _user_keyword_weights(
+    user: UserProfile, settings: Settings
+) -> tuple[dict[str, float], float]:
+    """Resolve one user's effective ``{keyword: weight}`` map + ``min_score``.
+
+    Custom groups => each group's keywords map to that group's weight (same word
+    across groups takes the max). No groups => flatten the global weighted
+    template (keyword override > group default > 1.0). See S6.1.
+    """
+    if user.keyword_groups:
+        weights: dict[str, float] = {}
+        for g in user.keyword_groups:
+            for kw in g.keywords:
+                weights[kw] = max(weights.get(kw, g.weight), g.weight)
+        return weights, user.min_score
+
+    weights = {}
+    for group, kws in settings.keyword_groups.items():
+        gw = settings.group_weights.get(group, 1.0)
+        for kw in kws:
+            weights[kw] = settings.keyword_weights.get(kw, gw)
+    return weights, settings.filter_min_score
 
 
 def make_select_node(settings: Settings, store_factory):
-    """Per-user dedup (own seen) + filter (own keywords, own length tier)."""
+    """Per-user dedup (own seen) + filter (own groups, own length tier).
+
+    S6.1: each distinct keyword is compiled + matched ONCE across all users
+    (build_match_index), then every user aggregates cheaply by group weight.
+    """
 
     def select_per_user(state: DigestState) -> DigestState:
         raw = state.get("raw_candidates", [])
         user_digests = dict(state.get("user_digests", {}))
-        for user in state.get("users", []):
+        users = state.get("users", [])
+
+        # Resolve every user's effective weights once, then compile + match the
+        # UNION of distinct keywords a single time over all candidates.
+        per_user: dict[str, tuple[dict[str, float], float]] = {}
+        all_keywords: set[str] = set()
+        for user in users:
+            weights, min_score = _user_keyword_weights(user, settings)
+            per_user[user.user_id] = (weights, min_score)
+            all_keywords.update(weights)
+        match_index = build_match_index(raw, all_keywords)
+        logger.info(
+            "select: 匹配索引构建一次（候选 %d, 去重关键词 %d, 用户 %d）",
+            len(raw), len(all_keywords), len(users),
+        )
+
+        for user in users:
             uid = user.user_id
             try:
                 store = store_factory(uid)
                 kept = [p for p in raw if not store.is_seen(p.arxiv_id)]
-                args = _resolve_filter_args(user, settings)
-                selected = filter_papers(
+                weights, min_score = per_user[uid]
+                selected = score_from_index(
                     kept,
-                    args["keyword_groups"],
+                    match_index,
+                    weights,
+                    min_score=min_score,
                     top_n=settings.tier_top_n(user.length),
-                    group_weights=args["group_weights"],
-                    keyword_weights=args["keyword_weights"],
-                    min_score=args["min_score"],
                 )
                 user_digests[uid] = {**user_digests.get(uid, {}), "selected": selected}
                 logger.info(
