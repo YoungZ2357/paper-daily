@@ -35,7 +35,7 @@ from digest.preferences import (
     PreferenceError,
     PreferenceStore,
 )
-from digest.schemas import KeywordGroup, LengthTier, UserProfile
+from digest.schemas import KeywordGroup, LengthTier, SortMode, UserProfile
 
 from .security import RateLimiter, check_csrf, issue_csrf
 
@@ -45,6 +45,11 @@ _LENGTH_CHOICES = [
     ("brief", "简 · 少而精"),
     ("standard", "标 · 默认"),
     ("comprehensive", "详 · 多而广"),
+]
+
+_SORT_CHOICES = [
+    ("category", "按类别分组（默认）"),
+    ("score", "按相关度从高到低"),
 ]
 
 
@@ -114,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "defaults_json": defaults_json,
                 "min_score": user.min_score,
                 "length_choices": _LENGTH_CHOICES,
+                "sort_choices": _SORT_CHOICES,
                 "max_groups": MAX_GROUPS,
                 "max_keywords_per_group": MAX_KEYWORDS_PER_GROUP,
                 "max_total_keywords": MAX_TOTAL_KEYWORDS,
@@ -143,6 +149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         group_keywords: list[str] = Form(default=[]),
         min_score: str = Form("1"),
         length: str = Form(""),
+        sort_by: str = Form("category"),
     ) -> HTMLResponse:
         if _rate_limited(request):
             return _error(request, "请求过于频繁，请稍后再试。", code=429)
@@ -173,6 +180,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     PreferenceCommand(
                         user_id=user.user_id, action="set_length", length=length
+                    ),
+                    PreferenceCommand(
+                        user_id=user.user_id, action="set_sort", sort_by=sort_by
                     ),
                 ]
         except (ValidationError, ValueError):

@@ -20,7 +20,7 @@ from pathlib import Path
 from config.settings import Settings
 
 from . import report, tokens
-from .filters import build_match_index, score_from_index
+from .filters import build_match_index, rank_from_index
 from .schemas import Paper, UserProfile
 from .sources import PaperSource
 from .state import DigestState
@@ -119,14 +119,22 @@ def make_select_node(settings: Settings, store_factory):
                 store = store_factory(uid)
                 kept = [p for p in raw if not store.is_seen(p.arxiv_id)]
                 weights, min_score = per_user[uid]
-                selected = score_from_index(
+                ranked = rank_from_index(
                     kept,
                     match_index,
                     weights,
                     min_score=min_score,
                     top_n=settings.tier_top_n(user.length),
                 )
-                user_digests[uid] = {**user_digests.get(uid, {}), "selected": selected}
+                selected = [r.paper for r in ranked]
+                # Per-user score + matched keywords; cannot live on the shared
+                # summary_cache since each user weights keywords differently.
+                ranking = {r.paper.arxiv_id: (r.score, r.matched) for r in ranked}
+                user_digests[uid] = {
+                    **user_digests.get(uid, {}),
+                    "selected": selected,
+                    "ranking": ranking,
+                }
                 logger.info(
                     "select[%s]: %d 篇（候选 %d, 去已见后 %d, 档位 %s）",
                     uid, len(selected), len(raw), len(kept), user.length.value,
@@ -176,6 +184,7 @@ def make_dispatch_node(settings: Settings, store_factory, notifier_factory):
             try:
                 ud = dict(user_digests.get(uid, {}))
                 selected = ud.get("selected", [])
+                ranking = ud.get("ranking", {})
                 user_summaries = [
                     summary_cache[p.arxiv_id]
                     for p in selected
@@ -188,8 +197,12 @@ def make_dispatch_node(settings: Settings, store_factory, notifier_factory):
                     user_digests[uid] = ud
                     continue
 
-                md = report.build_markdown(user_summaries, run_date)
-                txt = report.build_plaintext(user_summaries, run_date)
+                md = report.build_markdown(
+                    user_summaries, run_date, sort_by=user.sort_by, scores=ranking
+                )
+                txt = report.build_plaintext(
+                    user_summaries, run_date, sort_by=user.sort_by, scores=ranking
+                )
 
                 # S6: gated self-service footer. Only whitelisted users
                 # (self_service=True) get prefs/unsubscribe links, and only when

@@ -14,6 +14,7 @@ from digest.schemas import (
     KeywordGroup,
     LengthTier,
     PreferenceCommand,
+    SortMode,
     UserProfile,
 )
 from digest.users import UserStore
@@ -109,6 +110,36 @@ def test_set_length_applies_valid_tier(tmp_path):
     prefs.apply(PreferenceCommand(user_id="alice", action="set_length",
                                   length="comprehensive"))
     assert prefs.get("alice").length == LengthTier.comprehensive
+
+
+def test_default_sort_is_category(tmp_path):
+    prefs = PreferenceStore(_seed(tmp_path))
+    assert prefs.get("alice").sort_by == SortMode.category
+
+
+def test_set_sort_applies_valid_mode(tmp_path):
+    prefs = PreferenceStore(_seed(tmp_path))
+    prefs.apply(PreferenceCommand(user_id="alice", action="set_sort", sort_by="score"))
+    assert prefs.get("alice").sort_by == SortMode.score
+
+
+def test_set_sort_none_falls_back_to_category(tmp_path):
+    prefs = PreferenceStore(_seed(tmp_path))
+    prefs.apply(PreferenceCommand(user_id="alice", action="set_sort", sort_by="score"))
+    # A command with no sort_by resets to the default rather than erroring.
+    prefs.apply(PreferenceCommand(user_id="alice", action="set_sort"))
+    assert prefs.get("alice").sort_by == SortMode.category
+
+
+def test_set_sort_invalid_mode_rejected(tmp_path):
+    prefs = PreferenceStore(_seed(tmp_path))
+    # A typed command can't carry a bad mode (pydantic coerces / rejects), so
+    # build one bypassing validation to exercise the defensive _validate_sort.
+    bad = PreferenceCommand.model_construct(
+        user_id="alice", action="set_sort", sort_by="sideways"
+    )
+    with pytest.raises(PreferenceError):
+        prefs.apply(bad)
 
 
 def test_unsubscribe_then_resubscribe(tmp_path):
