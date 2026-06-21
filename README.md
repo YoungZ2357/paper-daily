@@ -104,11 +104,25 @@ crontab -l                          # 确认已生效
 
 ### 更新与运维
 
+`main` 更新后，登上 VPS 进入项目目录拉代码即可；digest 是一次性 cron，`git pull` 后**下次定时触发自动用新代码**，无需重启任何进程：
+
 ```bash
 git pull                            # 更新代码（配置/名单同步生效）
 deploy/run.sh 2026-06-15            # 手动补跑指定 arXiv 公告日
 tail -f logs/paper-daily-$(date -u +%F).log   # 看当天日志
 ```
+
+按「这次改了什么」决定额外动作：
+
+```bash
+# 1) 依赖变了（pyproject.toml 增删了包）才需重装；editable 安装下纯代码改动 git pull 即生效
+.venv/bin/python -m pip install -e .          # 启用 web 偏好中心则用 -e '.[web]'
+
+# 2) 改动涉及 web 偏好中心（常驻 uvicorn 服务，生产无 --reload）才需重启；不影响 digest cron
+sudo systemctl restart paper-daily-web.service
+```
+
+> 偏好模型新增带默认值的字段（如 `sort_by`）向后兼容：Pydantic 加载旧 `data/users.jsonl` 中缺该字段的行会自动补默认，**无需数据迁移**。
 
 ### 排错
 
