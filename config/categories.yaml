@@ -1,8 +1,12 @@
 # 订阅的 arXiv 分类。S0 只用第一项；S2 扩到全部。
 # 改这里即生效，无需改代码。
 categories:
-  - cs.AI    # Artificial Intelligence
-  - cs.LG    # Machine Learning
-  - cs.CL    # Computation and Language
-  - cs.MA    # Multiagent Systems
-  - cs.SE    # Software Engineering (harness 方向)
+  - cs.AI
+  - cs.LG
+  - cs.CL
+  - cs.MA
+  - cs.SE
+  - cs.RO
+  - eess.SY
+  - quant-ph
+  - cond-mat.mtrl-sci
