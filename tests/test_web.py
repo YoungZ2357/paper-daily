@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from config.settings import Settings
 from digest import tokens
-from digest.schemas import KeywordGroup, LengthTier, UserProfile
+from digest.schemas import KeywordGroup, LengthTier, SortMode, UserProfile
 from digest.users import UserStore
 from web.app import create_app
 from web.security import issue_csrf
@@ -168,6 +168,35 @@ def test_post_prefs_too_many_groups_rejected(env):
     })
     assert r.status_code == 400
     assert store.load_all()[0].keyword_groups[0].name == "agent"  # unchanged
+
+
+def test_post_prefs_persists_sort_mode(env):
+    client, store = env
+    r = client.post("/prefs", data={
+        "token": _token("alice"),
+        "csrf_token": issue_csrf("alice", SECRET),
+        "group_name": ["agent"], "group_weight": ["1"], "group_keywords": ["agent"],
+        "min_score": "1", "length": "standard",
+        "sort_by": "score",
+    })
+    assert r.status_code == 200
+    assert {u.user_id: u for u in store.load_all()}["alice"].sort_by == SortMode.score
+    # Re-render reflects the saved choice as the selected option.
+    assert 'value="score" selected' in r.text
+
+
+def test_post_prefs_invalid_sort_rejected(env):
+    client, store = env
+    r = client.post("/prefs", data={
+        "token": _token("alice"),
+        "csrf_token": issue_csrf("alice", SECRET),
+        "group_name": ["agent"], "group_weight": ["1"], "group_keywords": ["agent"],
+        "min_score": "1", "length": "standard",
+        "sort_by": "sideways",  # not a valid mode
+    })
+    assert r.status_code == 400
+    # No half-apply: seeded sort mode (default) stays put.
+    assert {u.user_id: u for u in store.load_all()}["alice"].sort_by == SortMode.category
 
 
 # --------------------------- unsubscribe ---------------------------

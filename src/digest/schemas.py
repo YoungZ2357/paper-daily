@@ -58,6 +58,13 @@ class LengthTier(str, Enum):
     comprehensive = "comprehensive"  # 详：多而广
 
 
+class SortMode(str, Enum):
+    """日报内文章排序方式（S6.x）。两种模式都会展示分数与命中词语。"""
+
+    category = "category"  # 按主类别分组（默认，保持历史行为）
+    score = "score"        # 按相关度（加权分）从高到低
+
+
 class KeywordGroup(BaseModel):
     """用户自定义的一组关键词（S6.1）。
 
@@ -84,6 +91,7 @@ class UserProfile(BaseModel):
     min_score: float = 1.0                # 每用户加权分阈值
     categories: list[str] | None = None   # None => 回退全局 categories.yaml
     length: LengthTier = LengthTier.standard
+    sort_by: SortMode = SortMode.category  # 日报排序方式（空/旧档回退 category）
     status: str = "active"                # "active" | "unsubscribed"
     self_service: bool = False            # S6 灰度准入闸：True 才放行 Web 偏好中心
     created_date: str
@@ -97,7 +105,8 @@ class PreferenceCommand(BaseModel):
     """
 
     user_id: str
-    action: str  # set_groups | set_length | unsubscribe | resubscribe
+    action: str  # set_groups | set_length | set_sort | unsubscribe | resubscribe
     keyword_groups: list[KeywordGroup] | None = None
     min_score: float | None = None
     length: LengthTier | None = None
+    sort_by: SortMode | None = None

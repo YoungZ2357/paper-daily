@@ -108,6 +108,42 @@ def build_match_index(
     return index
 
 
+@dataclass(frozen=True)
+class RankedPaper:
+    paper: Paper
+    score: float               # weighted sum of the user's matched keywords
+    matched: list[str]         # those keywords, by weight desc then name
+
+
+def rank_from_index(
+    papers: list[Paper],
+    match_index: dict[str, set[str]],
+    keyword_weights: dict[str, float],
+    *,
+    min_score: float = 1.0,
+    top_n: int | None = None,
+) -> list[RankedPaper]:
+    """Aggregate one user's weighted score + matched keywords from the index.
+
+    ``keyword_weights`` maps each keyword the user cares about to its weight.
+    A paper's score is the sum of weights of its matched keywords that the user
+    cares about; kept when ``>= min_score``, sorted by score desc (stable, so
+    ties keep feed order), truncated to ``top_n``. Each kept paper also carries
+    the keywords that hit, ordered by weight desc (then name) for display.
+    """
+    ranked: list[RankedPaper] = []
+    for p in papers:
+        hits = match_index.get(p.arxiv_id, frozenset()) & keyword_weights.keys()
+        score = sum(keyword_weights[k] for k in hits)
+        if score >= min_score:
+            matched = sorted(hits, key=lambda k: (-keyword_weights[k], k))
+            ranked.append(RankedPaper(paper=p, score=score, matched=matched))
+    ranked.sort(key=lambda r: r.score, reverse=True)  # stable: ties keep order
+    if top_n is not None:
+        ranked = ranked[:top_n]
+    return ranked
+
+
 def score_from_index(
     papers: list[Paper],
     match_index: dict[str, set[str]],
@@ -116,23 +152,13 @@ def score_from_index(
     min_score: float = 1.0,
     top_n: int | None = None,
 ) -> list[Paper]:
-    """Aggregate one user's weighted score from a prebuilt match index.
-
-    ``keyword_weights`` maps each keyword the user cares about to its weight.
-    A paper's score is the sum of weights of its matched keywords that the user
-    cares about; kept when ``>= min_score``, sorted by score desc (stable, so
-    ties keep feed order), truncated to ``top_n``.
-    """
-    scored: list[tuple[float, Paper]] = []
-    for p in papers:
-        hits = match_index.get(p.arxiv_id, frozenset()) & keyword_weights.keys()
-        score = sum(keyword_weights[k] for k in hits)
-        if score >= min_score:
-            scored.append((score, p))
-    scored.sort(key=lambda t: t[0], reverse=True)  # stable: ties keep feed order
-    if top_n is not None:
-        scored = scored[:top_n]
-    return [p for _, p in scored]
+    """Papers-only view of :func:`rank_from_index` (kept for older callers)."""
+    return [
+        r.paper
+        for r in rank_from_index(
+            papers, match_index, keyword_weights, min_score=min_score, top_n=top_n
+        )
+    ]
 
 
 def filter_papers(

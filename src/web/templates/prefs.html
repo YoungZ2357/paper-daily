@@ -43,6 +43,14 @@
       {% endfor %}
     </select>
 
+    <label for="sort_by">排序方式</label>
+    <select id="sort_by" name="sort_by">
+      {% for value, text in sort_choices %}
+        <option value="{{ value }}" {% if value == user.sort_by.value %}selected{% endif %}>{{ text }}</option>
+      {% endfor %}
+    </select>
+    <p class="hint">两种方式都会在每篇论文上显示相关度分数与命中关键词；按相关度时为一条按分数从高到低排列的列表。</p>
+
     <button type="submit">保存</button>
   </form>
 

@@ -11,7 +11,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from .schemas import KeywordGroup, LengthTier, PreferenceCommand, UserProfile
+from .schemas import (
+    KeywordGroup,
+    LengthTier,
+    PreferenceCommand,
+    SortMode,
+    UserProfile,
+)
 from .users import UserStore
 
 # Validation bounds for user-supplied keyword groups (S6.1).
@@ -22,7 +28,13 @@ MAX_KEYWORD_LEN = 64
 MAX_GROUP_NAME_LEN = 32
 MIN_WEIGHT, MAX_WEIGHT = 0.0, 10.0
 
-_VALID_ACTIONS = {"set_groups", "set_length", "unsubscribe", "resubscribe"}
+_VALID_ACTIONS = {
+    "set_groups",
+    "set_length",
+    "set_sort",
+    "unsubscribe",
+    "resubscribe",
+}
 
 
 class PreferenceError(ValueError):
@@ -61,6 +73,8 @@ class PreferenceStore:
             user.min_score = _validate_min_score(cmd.min_score)
         elif cmd.action == "set_length":
             user.length = _validate_length(cmd.length)
+        elif cmd.action == "set_sort":
+            user.sort_by = _validate_sort(cmd.sort_by)
         elif cmd.action == "unsubscribe":
             user.status = "unsubscribed"
         elif cmd.action == "resubscribe":
@@ -114,3 +128,12 @@ def _validate_length(length: LengthTier | str | None) -> LengthTier:
         return LengthTier(getattr(length, "value", length))
     except ValueError:
         raise PreferenceError(f"非法长度档位：{length}") from None
+
+
+def _validate_sort(sort_by: SortMode | str | None) -> SortMode:
+    if sort_by is None:
+        return SortMode.category
+    try:
+        return SortMode(getattr(sort_by, "value", sort_by))
+    except ValueError:
+        raise PreferenceError(f"非法排序方式：{sort_by}") from None

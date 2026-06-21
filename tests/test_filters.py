@@ -6,6 +6,7 @@ import digest.filters as filters_mod
 from digest.filters import (
     build_match_index,
     filter_papers,
+    rank_from_index,
     score_from_index,
     score_paper,
     _build_patterns,
@@ -247,3 +248,43 @@ def test_score_from_index_ignores_keywords_user_does_not_care_about():
     # User only weights "harness"; "agent" hit is ignored.
     kept = score_from_index(papers, idx, {"harness": 0.5}, min_score=1.0)
     assert kept == []
+
+
+# --- rank_from_index: score + matched keywords for display ----------------
+
+def test_rank_from_index_carries_score_and_matched():
+    papers = [_paper("a", "agent harness")]
+    idx = build_match_index(papers, {"agent", "harness"})
+    ranked = rank_from_index(papers, idx, {"agent": 1.0, "harness": 0.5}, min_score=1.0)
+    assert len(ranked) == 1
+    assert ranked[0].paper.arxiv_id == "a"
+    assert ranked[0].score == pytest.approx(1.5)
+    # Matched keywords ordered by weight desc (agent 1.0 before harness 0.5).
+    assert ranked[0].matched == ["agent", "harness"]
+
+
+def test_rank_from_index_matched_ties_break_by_name():
+    papers = [_paper("a", "reinforcement learning agent")]
+    idx = build_match_index(papers, {"agent", "reinforcement learning"})
+    ranked = rank_from_index(
+        papers, idx, {"agent": 1.0, "reinforcement learning": 1.0}, min_score=1.0
+    )
+    # Equal weights -> alphabetical: "agent" before "reinforcement learning".
+    assert ranked[0].matched == ["agent", "reinforcement learning"]
+
+
+def test_rank_from_index_threshold_and_top_n_match_score_view():
+    papers = [
+        _paper("low", "agent"),                 # 1.0
+        _paper("high", "agent reinforcement"),  # 2.0
+        _paper("tie", "agent"),                 # 1.0 ties with 'low'
+    ]
+    idx = build_match_index(papers, {"agent", "reinforcement"})
+    weights = {"agent": 1.0, "reinforcement": 1.0}
+    ranked = rank_from_index(papers, idx, weights, min_score=1.0, top_n=2)
+    assert [r.paper.arxiv_id for r in ranked] == ["high", "low"]
+    # The papers-only wrapper stays consistent with the detailed ranking.
+    assert [r.paper.arxiv_id for r in ranked] == [
+        p.arxiv_id
+        for p in score_from_index(papers, idx, weights, min_score=1.0, top_n=2)
+    ]
