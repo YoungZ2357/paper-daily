@@ -10,6 +10,8 @@ Polite crawling: custom User-Agent + >=3s between per-category requests
 
 from __future__ import annotations
 
+import logging
+import random
 import time
 from abc import ABC, abstractmethod
 
@@ -18,9 +20,19 @@ import httpx
 
 from .schemas import Paper, normalize_arxiv_id
 
+logger = logging.getLogger(__name__)
+
 # Current endpoint; verify against info.arxiv.org/help/rss.html (changes over time).
 RSS_ENDPOINT = "https://rss.arxiv.org/rss/{category}"
-MIN_REQUEST_INTERVAL_SEC = 3.0
+# Base polite gap between per-category requests; a random jitter (0..JITTER) is
+# added on top. Datacenter/VPS IPs get throttled harder than home connections,
+# so we space requests out more and vary the timing to dodge burst detection.
+MIN_REQUEST_INTERVAL_SEC = 5.0
+REQUEST_JITTER_SEC = 3.0
+# A single category's transient failure (ConnectTimeout etc. from the arXiv edge
+# silently dropping SYNs) should be retried, then skipped — never abort the run.
+MAX_RETRIES = 3
+RETRY_BACKOFF_BASE_SEC = 2.0
 
 
 class PaperSource(ABC):
@@ -41,28 +53,68 @@ class RssDailySource(PaperSource):
         *,
         endpoint: str = RSS_ENDPOINT,
         min_interval_sec: float = MIN_REQUEST_INTERVAL_SEC,
+        jitter_sec: float = REQUEST_JITTER_SEC,
         timeout_sec: float = 30.0,
+        max_retries: int = MAX_RETRIES,
+        backoff_base_sec: float = RETRY_BACKOFF_BASE_SEC,
     ) -> None:
         self._user_agent = user_agent
         self._endpoint = endpoint
         self._min_interval = min_interval_sec
+        self._jitter = jitter_sec
         self._timeout = timeout_sec
+        self._max_retries = max_retries
+        self._backoff_base = backoff_base_sec
 
     def fetch(self, categories: list[str], run_date: str) -> list[Paper]:
         papers: list[Paper] = []
         for i, category in enumerate(categories):
             if i > 0:
-                time.sleep(self._min_interval)  # polite crawling between categories
-            raw = self._fetch_category(category)
+                # polite crawling: base gap + jitter, varied per request
+                time.sleep(self._min_interval + random.uniform(0, self._jitter))
+            try:
+                raw = self._fetch_category(category)
+            except httpx.HTTPError as exc:
+                # One category failing (e.g. the arXiv edge throttling this IP)
+                # must not sink the whole run — skip it and keep what we have.
+                logger.warning("fetch: 跳过分类 %s（重试后仍失败: %s）", category, exc)
+                continue
             papers.extend(parse_feed(raw, fallback_date=run_date))
         return merge_duplicates(papers)
 
     def _fetch_category(self, category: str) -> bytes:
         url = self._endpoint.format(category=category)
         headers = {"User-Agent": self._user_agent}
-        resp = httpx.get(url, headers=headers, timeout=self._timeout, follow_redirects=True)
-        resp.raise_for_status()
-        return resp.content
+        last_exc: httpx.HTTPError | None = None
+        for attempt in range(self._max_retries):
+            try:
+                resp = httpx.get(
+                    url, headers=headers, timeout=self._timeout, follow_redirects=True
+                )
+                resp.raise_for_status()
+                return resp.content
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                # Retry transient failures (connect/read timeouts, network errors,
+                # 5xx); let 4xx (e.g. a bad category) propagate immediately.
+                if (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code < 500
+                ):
+                    raise
+                last_exc = exc
+                if attempt + 1 < self._max_retries:
+                    delay = self._backoff_base * (2**attempt) + random.uniform(0, 1)
+                    logger.warning(
+                        "fetch: %s 第 %d/%d 次失败（%s），%.1fs 后重试",
+                        category,
+                        attempt + 1,
+                        self._max_retries,
+                        exc,
+                        delay,
+                    )
+                    time.sleep(delay)
+        assert last_exc is not None  # loop ran at least once and never returned
+        raise last_exc
 
 
 def parse_feed(raw: bytes | str, *, fallback_date: str) -> list[Paper]:
